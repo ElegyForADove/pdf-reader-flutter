@@ -16,7 +16,6 @@ import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart' as sf;
 import '../../core/data/models.dart';
 import '../../core/data/repository.dart';
 import '../../core/theme/m3_colors.dart';
-import '../../core/theme/m3_theme.dart';
 import '../../core/theme/m3_tokens.dart';
 import 'pdf_engine.dart';
 import 'reader_overlays.dart';
@@ -112,7 +111,7 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   /// 由 SfPdfViewer.onDocumentLoaded 调用
   void _onDocumentLoaded(sf.PdfDocumentLoadedDetails details) {
-    _pageCount = details.document.pages.length;
+    _pageCount = details.document.pages.count;
     _engine.notifyDocumentLoaded(_pageCount);
 
     final last = widget.doc.lastPage;

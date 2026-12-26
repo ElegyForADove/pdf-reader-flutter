@@ -54,7 +54,10 @@ class PdfEngine {
   }
 
   /// 当前页（0-based）
-  int get currentPage => ((_controller.pageNumber ?? 1) - 1).clamp(0, 99999);
+  int get currentPage {
+    final p = _controller.pageNumber - 1;
+    return p < 0 ? 0 : p;
+  }
 
   /// 由 onDocumentLoaded 回调调用，记录页数
   void notifyDocumentLoaded(int pageCount) {
@@ -66,7 +69,7 @@ class PdfEngine {
   /// 跳到指定页（0-based）
   Future<void> goToPage(int pageIndex) async {
     if (!_loaded) return;
-    await _controller.jumpToPage(pageIndex + 1);
+    _controller.jumpToPage(pageIndex + 1);
   }
 
   // ---------------- 搜索 ----------------
@@ -118,12 +121,7 @@ class PdfEngine {
     final lines = selectedLines;
     if (lines.isEmpty) return false;
     final ann = sf.HighlightAnnotation(textBoundsCollection: lines);
-    ann.color = sf.PdfColor.fromArgb(
-      (color.a * 255).round().clamp(0, 255),
-      (color.r * 255).round().clamp(0, 255),
-      (color.g * 255).round().clamp(0, 255),
-      (color.b * 255).round().clamp(0, 255),
-    );
+    ann.color = color;
     ann.opacity = 0.4;
     _controller.addAnnotation(ann);
     return true;
