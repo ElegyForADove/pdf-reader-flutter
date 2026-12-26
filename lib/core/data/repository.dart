@@ -74,6 +74,7 @@ class AppRepository extends ChangeNotifier {
   Future<void> updateProgress(
     String docId, {
     int? page,
+    int? pageCount,
     double? offset,
     double? zoom,
   }) async {
@@ -81,6 +82,7 @@ class AppRepository extends ChangeNotifier {
     if (d == null) return;
     _docs[docId] = d.copyWith(
       lastPage: page,
+      pageCount: pageCount,
       lastOffset: offset,
       lastZoom: zoom,
       lastOpenedAt: DateTime.now(),
