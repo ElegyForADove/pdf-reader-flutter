@@ -233,10 +233,10 @@ class _DocTile extends StatelessWidget {
     final scheme = theme.colorScheme;
     final annots = repo.annotationsOf(doc.id).length;
 
-    return PressScale(
-      scale: 0.98,
-      onTap: onOpen,
+    return Material(
+      color: Colors.transparent,
       child: InkWell(
+        onTap: onOpen,
         onLongPress: () => _showMenu(context),
         borderRadius: BorderRadius.circular(M3Shape.medium),
         child: Padding(

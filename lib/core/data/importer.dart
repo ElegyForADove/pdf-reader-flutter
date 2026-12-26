@@ -4,9 +4,12 @@
 // 见 pdf-reader-design/05-数据模型.md 3.1
 
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:syncfusion_flutter_pdf/pdf.dart' show PdfDocument;
 
 import '../data/models.dart';
 import '../data/repository.dart';
@@ -45,6 +48,9 @@ class Importer {
         return ImportResult(doc: existing, skipped: true);
       }
 
+      if (pageCount <= 0) {
+        pageCount = await _probePageCount(uri);
+      }
       final doc = PdfDoc(
         id: id,
         uri: uri,
@@ -83,6 +89,28 @@ class Importer {
     } catch (e) {
       debugPrint('复制到私有目录失败: $e');
       return null;
+    }
+  }
+
+  /// 导入时直接解析 PDF 总页数（失败返回 0，由阅读器打开时补写）
+  Future<int> _probePageCount(String uri) async {
+    try {
+      Uint8List bytes;
+      if (uri.startsWith('/') || uri.startsWith('file:')) {
+        bytes = await File(uri.replaceFirst('file://', '')).readAsBytes();
+      } else {
+        bytes = await const MethodChannel('pdf_reader/import')
+                .invokeMethod<Uint8List>('readBytes', {'uri': uri}) ??
+            Uint8List(0);
+      }
+      if (bytes.isEmpty) return 0;
+      final pdf = PdfDocument(inputBytes: bytes);
+      final count = pdf.pages.count;
+      pdf.dispose();
+      return count;
+    } catch (e) {
+      debugPrint('解析页数失败: $e');
+      return 0;
     }
   }
 

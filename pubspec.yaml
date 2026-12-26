@@ -12,6 +12,8 @@ dependencies:
 
   # PDF 渲染引擎（PDFium 封装）
   syncfusion_flutter_pdfviewer: ^36.1.30
+  # 用于导入时读取 PDF 总页数（与 viewer 内置版本一致）
+  syncfusion_flutter_pdf: 36.1.30
 
   # 本地路径
   path_provider: ^2.1.5

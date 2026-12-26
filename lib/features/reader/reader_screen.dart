@@ -325,6 +325,12 @@ class _ReaderScreenState extends State<ReaderScreen>
                                 key: _engine.stateKey,
                                 controller: _engine.controller,
                                 onDocumentLoaded: _onDocumentLoaded,
+                                onDocumentLoadFailed: (d) {
+                                  if (!mounted) return;
+                                  setState(() {
+                                    _error = 'PDF 加载失败：${d.error} ${d.description}';
+                                  });
+                                },
                                 onPageChanged: (d) {
                                   if (!mounted) return;
                                   setState(

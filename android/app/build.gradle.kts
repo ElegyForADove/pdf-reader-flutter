@@ -22,10 +22,19 @@ android {
         versionName = flutter.versionName
     }
 
+    // 使用仓库内置的固定调试签名，保证每次云端构建 APK 签名一致，可直接覆盖安装
+    signingConfigs {
+        create("releaseKey") {
+            storeFile = rootProject.file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
-            // Flutter 自己管理大部分签名
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("releaseKey")
             isMinifyEnabled = false
             isShrinkResources = false
         }
