@@ -97,10 +97,7 @@ ThemeData buildM3Theme({
     canvasColor: scheme.surface,
     splashFactory: InkSparkle.splashFactory,
 
-    // ---- 形状 ----
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.all(Radius.circular(M3Shape.large)),
-    ),
+    // ---- 形状（通过各组件主题设置） ----
 
     // ---- 排版 ----
     textTheme: textTheme,
@@ -167,17 +164,6 @@ ThemeData buildM3Theme({
       ),
     ),
 
-    tonalButtonTheme: TonalButtonThemeData(
-      style: TonalButton.styleFrom(
-        backgroundColor: scheme.secondaryContainer,
-        foregroundColor: scheme.onSecondaryContainer,
-        minimumSize: const Size(64, 40),
-        padding: const EdgeInsets.symmetric(horizontal: 24),
-        shape: const StadiumBorder(),
-        textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
-        elevation: 0,
-      ),
-    ),
 
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
@@ -276,7 +262,6 @@ ThemeData buildM3Theme({
             : scheme.outline,
       ),
       trackOutlineWidth: const WidgetStatePropertyAll(2),
-      thumbSize: const WidgetStatePropertyAll(Width(16, 24)),
     ),
 
     snackBarTheme: SnackBarThemeData(

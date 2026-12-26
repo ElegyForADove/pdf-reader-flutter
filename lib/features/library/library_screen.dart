@@ -7,9 +7,10 @@ import 'package:flutter/services.dart';
 
 import '../../core/data/models.dart';
 import '../../core/data/repository.dart';
+import '../../core/theme/m3_theme.dart';
 import '../../core/theme/m3_tokens.dart';
 import '../../widgets/cover_thumb.dart';
-import 'reader_screen.dart';
+import '../reader/reader_screen.dart';
 
 class LibraryScreen extends StatefulWidget {
   const LibraryScreen({super.key, required this.repo});

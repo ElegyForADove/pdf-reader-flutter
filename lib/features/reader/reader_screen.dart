@@ -1,7 +1,9 @@
 // 阅读器
 //
 // 交互：横向滑动翻页 / 纵向滚动 / 双指缩放 / 长按选词
-// 界面：M3 Expressive，零投影，层次靠 surface 容器色阶
+// 界面：Material 3 Expressive，零投影，层次靠 surface 容器色阶
+//
+// 引擎 API 依据 syncfusion_flutter_pdfviewer 36.1.30 源码核实。
 
 import 'dart:async';
 import 'dart:io';
@@ -9,10 +11,12 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
+import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart' as sf;
 
 import '../../core/data/models.dart';
 import '../../core/data/repository.dart';
+import '../../core/theme/m3_colors.dart';
+import '../../core/theme/m3_theme.dart';
 import '../../core/theme/m3_tokens.dart';
 import 'pdf_engine.dart';
 import 'reader_overlays.dart';
@@ -30,7 +34,6 @@ class ReaderScreen extends StatefulWidget {
 class _ReaderScreenState extends State<ReaderScreen>
     with WidgetsBindingObserver {
   final PdfEngine _engine = PdfEngine();
-  final GlobalKey _pdfKey = GlobalKey();
 
   bool _loading = true;
   bool _immersive = false;
@@ -39,10 +42,10 @@ class _ReaderScreenState extends State<ReaderScreen>
   int _currentPage = 0;
   int _pageCount = 0;
   double _zoom = 1.0;
+  String? _selectedText;
 
   Timer? _immersiveTimer;
   Timer? _progressTimer;
-
   String? _error;
 
   // 搜索
@@ -59,7 +62,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     _load();
   }
 
-  /// 切后台时把 PdfViewer 从树上摘掉。
+  /// 切后台时把 SfPdfViewer 从树上摘掉。
   ///
   /// Syncfusion 引擎内部没有生命周期处理（核实过 36.1.30 源码），
   /// 不摘掉的话引擎会继续渲染，白白耗电。
@@ -69,7 +72,6 @@ class _ReaderScreenState extends State<ReaderScreen>
     if (foreground != _appInForeground && mounted) {
       setState(() => _appInForeground = foreground);
       if (!foreground) {
-        // 后台：停掉进度定时器与搜索
         _progressTimer?.cancel();
         _engine.clearSearch();
       } else {
@@ -83,6 +85,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     WidgetsBinding.instance.removeObserver(this);
     _immersiveTimer?.cancel();
     _progressTimer?.cancel();
+    _searchCtrl.dispose();
     _engine.dispose();
     super.dispose();
   }
@@ -91,23 +94,11 @@ class _ReaderScreenState extends State<ReaderScreen>
     setState(() => _loading = true);
     try {
       final bytes = await _readBytes();
-      await _engine.load(bytes);
+      if (bytes.isEmpty) throw const FileSystemException('文件内容为空');
 
-      // 等引擎拿到页数后再恢复位置（Syncfusion 通过回调异步报告）
-      _pageCount = await _engine.ready;
-
-      final last = widget.doc.lastPage;
-      if (last > 0 && last < _pageCount) {
-        await _engine.goToPage(last);
-        _currentPage = last;
-      }
-      await widget.repo.updateProgress(
-        widget.doc.id,
-        page: _currentPage,
-        zoom: null,
-      );
+      // 字节读完后等 SfPdfViewer 的 onDocumentLoaded 回调通知页数
+      _engine.setBytes(bytes);
       if (mounted) setState(() => _loading = false);
-      _bindSearch();
       _startProgressTimer();
     } catch (e) {
       if (mounted) {
@@ -119,12 +110,25 @@ class _ReaderScreenState extends State<ReaderScreen>
     }
   }
 
+  /// 由 SfPdfViewer.onDocumentLoaded 调用
+  void _onDocumentLoaded(sf.PdfDocumentLoadedDetails details) {
+    _pageCount = details.document.pages.length;
+    _engine.notifyDocumentLoaded(_pageCount);
+
+    final last = widget.doc.lastPage;
+    if (last > 0 && last < _pageCount) {
+      _engine.goToPage(last);
+      _currentPage = last;
+    }
+    widget.repo.updateProgress(widget.doc.id, page: _currentPage);
+    if (mounted) setState(() {});
+  }
+
   Future<Uint8List> _readBytes() async {
     final uri = widget.doc.uri;
     if (uri.startsWith('/') || uri.startsWith('file:')) {
       return File(uri.replaceFirst('file://', '')).readAsBytes();
     }
-    // content:// URI —— 由原生侧读取
     final bytes = await const MethodChannel('pdf_reader/import')
         .invokeMethod<Uint8List>('readBytes', {'uri': uri});
     return bytes ?? Uint8List(0);
@@ -165,8 +169,8 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   // ---------- 搜索 ----------
   //
-  // 引擎是「设置 searchText 字段 + 监听 PdfTextSearchResult」的模式，
-  // 不是回调式。
+  // PdfViewerController.searchText(String) 返回 PdfTextSearchResult，
+  // 通过 addListener 监听结果更新。
 
   void _doSearch(String q) {
     if (q.trim().isEmpty) {
@@ -183,45 +187,36 @@ class _ReaderScreenState extends State<ReaderScreen>
       _hitTotal = 0;
       _searchCompleted = false;
     });
-    _engine.search(q);
-  }
-
-  void _bindSearch() {
-    _engine.bindSearchResult((current, total, completed) {
+    final result = _engine.search(q);
+    result.addListener(() {
       if (!mounted) return;
+      if (!result.isSearchCompleted) return;
       setState(() {
-        _hitIndex = current;
-        _hitTotal = total;
-        _searchCompleted = completed;
+        _hitIndex = result.currentInstanceIndex;
+        _hitTotal = result.totalInstanceCount;
+        _searchCompleted = true;
       });
     });
   }
 
   void _stepHit(int delta) {
     if (_hitTotal <= 0) return;
-    if (delta > 0) {
-      _engine.nextHit();
-    } else {
-      _engine.previousHit();
-    }
+    if (delta > 0) _engine.nextHit();
+    else _engine.previousHit();
   }
 
   // ---------- 批注 ----------
   //
-  // 用引擎原生的批注能力（HighlightAnnotation 等），
-  // 直接写进 PDF 文档对象 —— 比自己画矩形叠加可靠，
-  // 且缩放/翻页时由引擎自行重绘。
+  // 用引擎原生的 HighlightAnnotation —— 直接写进 PDF 文档对象。
 
   Future<void> _addHighlight() async {
-    // 先选颜色
     final color = await showModalBottomSheet<Color>(
       context: context,
-      builder: (ctx) => _ColorPickerSheet(
+      builder: (ctx) => ColorPickerSheet(
         colors: M3Colors.highlights(Theme.of(ctx).brightness),
       ),
     );
     if (color == null) return;
-
     final ok = _engine.addHighlightOnSelection(color);
     if (!ok) {
       _toast('请先长按选中文字');
@@ -254,6 +249,7 @@ class _ReaderScreenState extends State<ReaderScreen>
         ],
       ),
     );
+    ctrl.dispose();
     if (text == null || text.trim().isEmpty) return;
 
     final ann = Annotation(
@@ -268,14 +264,13 @@ class _ReaderScreenState extends State<ReaderScreen>
     _toast('已添加便签');
   }
 
-  /// 复制选中的文字
   Future<void> _copySelection() async {
-    final text = _engine.selectedText;
-    if (text.isEmpty) {
+    final text = _selectedText;
+    if (text == null || text.isEmpty) {
       _toast('请先长按选中文字');
       return;
     }
-    await _engine.copySelection();
+    await Clipboard.setData(ClipboardData(text: text));
     _toast('已复制');
   }
 
@@ -292,6 +287,7 @@ class _ReaderScreenState extends State<ReaderScreen>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final notes = widget.repo.annotationsOnPage(widget.doc.id, _currentPage);
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: theme.brightness == Brightness.light
@@ -312,43 +308,42 @@ class _ReaderScreenState extends State<ReaderScreen>
               child: GestureDetector(
                 onTap: _toggleImmersive,
                 child: !_appInForeground
-                    // 后台：摘掉 PdfViewer，引擎随之停止渲染（低耗电）
                     ? const SizedBox.shrink()
-                    : _loading
-                        ? const Center(child: CircularProgressIndicator())
-                        : _error != null
-                            ? _ErrorView(error: _error!, onRetry: _load)
-                            : PdfViewer(
-                                key: _pdfKey,
-                                documentLoader: _engine.documentController,
+                    : _error != null
+                        ? _ErrorView(error: _error!, onRetry: _load)
+                        : _loading || _engine.bytes == null
+                            ? const Center(child: CircularProgressIndicator())
+                            : sf.SfPdfViewer.memory(
+                                _engine.bytes!,
+                                key: _engine.stateKey,
                                 controller: _engine.controller,
-                                onDocumentLoaded: (d) {
-                                  _pageCount = d.pages.length;
-                                  _engine
-                                      .notifyDocumentLoaded(d.pages.length);
-                                },
-                                onPageChanged: (i) {
+                                onDocumentLoaded: _onDocumentLoaded,
+                                onPageChanged: (d) {
                                   if (!mounted) return;
-                                  setState(() => _currentPage = i);
-                                  widget.repo
-                                      .updateProgress(widget.doc.id, page: i);
+                                  setState(
+                                      () => _currentPage = d.newPageNumber - 1);
+                                  widget.repo.updateProgress(
+                                    widget.doc.id,
+                                    page: d.newPageNumber - 1,
+                                  );
                                 },
-                                onTextSelectionChanged: () {
-                                  if (mounted) setState(() {});
+                                onTextSelectionChanged: (d) {
+                                  if (!mounted) return;
+                                  setState(() => _selectedText = d.selectedText);
                                 },
                                 scrollDirection:
                                     widget.repo.layout == ReaderLayout.scroll
-                                        ? ScrollDirection.vertical
-                                        : ScrollDirection.horizontal,
-                                pageScrollMode:
-                                    widget.repo.layout == ReaderLayout.scroll
-                                        ? PdfPageScrollMode.vertical
-                                        : PdfPageScrollMode.horizontal,
+                                        ? sf.PdfScrollDirection.vertical
+                                        : sf.PdfScrollDirection.horizontal,
+                                pageLayoutMode:
+                                    widget.repo.layout == ReaderLayout.pager
+                                        ? sf.PdfPageLayoutMode.single
+                                        : sf.PdfPageLayoutMode.continuous,
                                 canShowScrollHead: false,
                                 canShowScrollStatus: false,
                                 canShowPaginationDialog: false,
                                 enableDoubleTapZooming: true,
-                                autoScrollingMode: AutoScrollingMode.none,
+                                enableTextSelection: true,
                               ),
               ),
             ),
@@ -360,9 +355,10 @@ class _ReaderScreenState extends State<ReaderScreen>
               top: _toolbarVisible ? 0 : -120,
               left: 0,
               right: 0,
-              child: _TopBar(
+              child: TopBar(
                 title: widget.doc.title,
-                subtitle: '第 ${_currentPage + 1} / ${_pageCount.clamp(1, 9999)} 页',
+                subtitle:
+                    '第 ${_currentPage + 1} / ${_pageCount.clamp(1, 9999)} 页',
                 onBack: () => Navigator.pop(context),
                 onMenu: _showMenu,
               ),
@@ -375,12 +371,14 @@ class _ReaderScreenState extends State<ReaderScreen>
               bottom: _toolbarVisible ? 0 : -120,
               left: 0,
               right: 0,
-              child: _BottomBar(
+              child: BottomBar(
                 currentPage: _currentPage,
                 pageCount: _pageCount,
                 zoom: _zoom,
-                onZoomIn: () => setState(() => _zoom = (_zoom * 1.25).clamp(1.0, 5.0)),
-                onZoomOut: () => setState(() => _zoom = (_zoom / 1.25).clamp(1.0, 5.0)),
+                onZoomIn: () =>
+                    setState(() => _zoom = (_zoom * 1.25).clamp(1.0, 5.0)),
+                onZoomOut: () =>
+                    setState(() => _zoom = (_zoom / 1.25).clamp(1.0, 5.0)),
                 onHighlight: _addHighlight,
                 onNote: _addNote,
                 onCopy: _copySelection,
@@ -420,13 +418,13 @@ class _ReaderScreenState extends State<ReaderScreen>
               ),
 
             // ---- 批注浮标 ----
-            if (_currentPageAnnotations.isNotEmpty)
+            if (notes.isNotEmpty)
               Positioned(
                 right: 16,
                 bottom: _toolbarVisible ? 96 : 24,
                 child: AnnotationBubble(
-                  count: _currentPageAnnotations.length,
-                  onTap: _showAnnotations,
+                  count: notes.length,
+                  onTap: () => _showAnnotations(notes),
                 ),
               ),
           ],
@@ -435,15 +433,12 @@ class _ReaderScreenState extends State<ReaderScreen>
     );
   }
 
-  List<Annotation> get _currentPageAnnotations =>
-      widget.repo.annotationsOnPage(widget.doc.id, _currentPage);
-
-  void _showAnnotations() {
+  void _showAnnotations(List<Annotation> notes) {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => AnnotationListSheet(
-        annotations: _currentPageAnnotations,
+        annotations: notes,
         onDelete: (a) {
           widget.repo.removeAnnotation(a.docId, a.id);
           Navigator.pop(ctx);

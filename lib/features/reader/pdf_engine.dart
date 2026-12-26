@@ -1,30 +1,24 @@
 // Syncfusion PDF Viewer 封装
 //
-// 把第三方引擎的 API 收敛到一个门面里，
-// 上层（阅读器界面）不直接依赖 syncfusion 的类型。
+// API 依据 syncfusion_flutter_pdfviewer 36.1.30 官方源码核实：
+//   · SfPdfViewer（widget 名）
+//   · PdfViewerController.searchText(String) → PdfTextSearchResult（方法，非字段）
+//   · PdfViewerController.jumpToPage(int)（页码从 1 开始）
+//   · PdfViewerController.pageNumber / zoomLevel
+//   · SfPdfViewerState.getSelectedTextLines() → List<PdfTextLine>
+//   · PdfViewerController.addAnnotation / getAnnotations / removeAllAnnotations
+//   · HighlightAnnotation(textBoundsCollection: lines)
+//   · PdfScrollDirection / PdfPageLayoutMode（枚举）
 //
-// 引擎：PDFium（与 Chromium 同款引擎）
-// 文字层完整 → 搜索、选择复制、高亮批注都能做
-//
-// API 依据 syncfusion_flutter_pdfviewer 36.1.30 源码核实：
-//   PdfViewerController
-//     · jumpToPage(int) / previousPage() / nextPage()
-//     · searchText (String 字段) → 触发 PdfTextSearchResult
-//     · getSelectedTextLines() → List<PdfTextLine>
-//     · addAnnotation / getAnnotations / removeAnnotation / removeAllAnnotations
-//     · clearSelection()
-//   PdfTextSearchResult
-//     · addListener / nextInstance() / previousInstance() / clear()
-//     · hasResult / isSearchCompleted / currentInstanceIndex / totalInstanceCount
-//   批注类型
-//     · HighlightAnnotation / UnderlineAnnotation / StrikethroughAnnotation
-//       / SquigglyAnnotation — 构造参数 {required List<PdfTextLine> textBoundsCollection}
+// 注意：Syncfusion 也导出 Annotation 类，与本项目的 models.Annotation 同名，
+// 因此用前缀别名导入。
 
 import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
+import 'package:flutter/services.dart';
+import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart' as sf;
 
 import '../../core/data/models.dart';
 
@@ -32,35 +26,37 @@ import '../../core/data/models.dart';
 class PdfEngine {
   PdfEngine();
 
-  final PdfViewerController _controller = PdfViewerController();
-  final PdfDocumentViewerController _docController =
-      PdfDocumentViewerController();
+  final sf.PdfViewerController _controller = sf.PdfViewerController();
+  final GlobalKey<sf.SfPdfViewerState> viewerKey =
+      GlobalKey<sf.SfPdfViewerState>();
 
-  PdfViewerController get controller => _controller;
-  PdfDocumentViewerController get documentController => _docController;
+  sf.PdfViewerController get controller => _controller;
+  GlobalKey<sf.SfPdfViewerState> get stateKey => viewerKey;
 
   /// 引擎原生搜索结果对象
-  PdfTextSearchResult? _searchResult;
+  sf.PdfTextSearchResult? _searchResult;
 
   bool _loaded = false;
   int _pageCount = 0;
+  Uint8List? _bytes;
   final Completer<int> _ready = Completer<int>();
 
   bool get isLoaded => _loaded;
   int get pageCount => _pageCount;
+  Uint8List? get bytes => _bytes;
 
   /// 文档就绪（拿到页数）
   Future<int> get ready => _ready.future;
 
-  /// 当前页（0-based）
-  int get currentPage => (_controller.pageNumber ?? 1) - 1;
-
-  /// 加载文档
-  void load(Uint8List bytes) {
-    _docController.openDocument(bytes);
+  /// 由 _load 读取字节后调用
+  void setBytes(Uint8List bytes) {
+    _bytes = bytes;
   }
 
-  /// 由 Syncfusion 的 onDocumentLoaded 回调调用，记录页数
+  /// 当前页（0-based）
+  int get currentPage => ((_controller.pageNumber ?? 1) - 1).clamp(0, 99999);
+
+  /// 由 onDocumentLoaded 回调调用，记录页数
   void notifyDocumentLoaded(int pageCount) {
     _pageCount = pageCount;
     _loaded = true;
@@ -70,34 +66,15 @@ class PdfEngine {
   /// 跳到指定页（0-based）
   Future<void> goToPage(int pageIndex) async {
     if (!_loaded) return;
-    await _controller.jumpToPage(pageIndex + 1); // Syncfusion 页码从 1 开始
+    await _controller.jumpToPage(pageIndex + 1);
   }
 
   // ---------------- 搜索 ----------------
 
-  /// 开始搜索
-  ///
-  /// 引擎是「设置字段 + 监听结果」的模式，不是回调。
-  void search(String text) {
-    if (_controller.searchText == text) return;
-    _controller.searchText = text;
-  }
-
-  /// 绑定搜索结果监听（返回命中总数的变化流）
-  ///
-  /// [onUpdate] 收到 (当前序号, 总数, 是否完成)
-  void bindSearchResult(
-    void Function(int current, int total, bool completed) onUpdate,
-  ) {
-    final result = _controller.searchResult;
-    _searchResult = result;
-    result.addListener(() {
-      onUpdate(
-        result.currentInstanceIndex,
-        result.totalInstanceCount,
-        result.isSearchCompleted,
-      );
-    });
+  /// 开始搜索（返回 PdfTextSearchResult，通过 addListener 监听进度）
+  sf.PdfTextSearchResult search(String text) {
+    _searchResult = _controller.searchText(text);
+    return _searchResult!;
   }
 
   /// 下一个命中
@@ -108,18 +85,21 @@ class PdfEngine {
 
   /// 清除搜索
   void clearSearch() {
-    _controller.searchText = '';
     _searchResult?.clear();
+    _searchResult = null;
   }
 
   // ---------------- 文本选择 ----------------
 
-  /// 取当前选中的文本行
-  List<PdfTextLine> get selectedLines => _controller.getSelectedTextLines();
+  /// 取当前选中的文本行（通过 SfPdfViewerState）
+  List<sf.PdfTextLine> get selectedLines {
+    final state = viewerKey.currentState;
+    if (state == null) return const [];
+    return state.getSelectedTextLines();
+  }
 
   /// 取当前选中的文字
-  String get selectedText =>
-      selectedLines.map((l) => l.text).join('\n');
+  String get selectedText => selectedLines.map((l) => l.text).join('\n');
 
   /// 清除选择
   void clearSelection() => _controller.clearSelection();
@@ -134,45 +114,28 @@ class PdfEngine {
   // ---------------- 批注 ----------------
 
   /// 给当前选中的文字加高亮
-  ///
-  /// 用引擎原生的 [HighlightAnnotation] —— 直接写进 PDF 文档对象，
-  /// 渲染时由引擎绘制，比自己用矩形叠加可靠得多。
   bool addHighlightOnSelection(Color color) {
     final lines = selectedLines;
     if (lines.isEmpty) return false;
-    final ann = HighlightAnnotation(textBoundsCollection: lines);
-    ann.color = PdfColor.fromArgb(color.alpha, color.red, color.green, color.blue);
+    final ann = sf.HighlightAnnotation(textBoundsCollection: lines);
+    ann.color = sf.PdfColor.fromArgb(
+      (color.a * 255).round().clamp(0, 255),
+      (color.r * 255).round().clamp(0, 255),
+      (color.g * 255).round().clamp(0, 255),
+      (color.b * 255).round().clamp(0, 255),
+    );
     ann.opacity = 0.4;
     _controller.addAnnotation(ann);
     return true;
   }
 
-  /// 给当前选中的文字加下划线
-  bool addUnderlineOnSelection(Color color) {
-    final lines = selectedLines;
-    if (lines.isEmpty) return false;
-    final ann = UnderlineAnnotation(textBoundsCollection: lines);
-    ann.color = PdfColor.fromArgb(255, color.red, color.green, color.blue);
-    _controller.addAnnotation(ann);
-    return true;
-  }
-
-  /// 当前文档的所有批注
-  List<Annotation> get annotations => _controller.getAnnotations();
+  /// 当前文档的所有批注（引擎原生）
+  List<sf.Annotation> get annotations => _controller.getAnnotations();
 
   /// 移除全部批注
   void removeAllAnnotations() => _controller.removeAllAnnotations();
 
   void dispose() {
     _controller.dispose();
-    _docController.dispose();
   }
 }
-
-/// 把引擎的文本行转成我们自己的 SearchHit
-SearchHit toSearchHit(PdfTextLine line, int index) => SearchHit(
-      pageIndex: line.pageNumber,
-      charStart: index,
-      charEnd: index + line.text.length,
-      snippet: line.text,
-    );

@@ -6,12 +6,13 @@ import 'package:flutter/material.dart';
 
 import '../../core/data/models.dart';
 import '../../core/theme/m3_colors.dart';
+import '../../core/theme/m3_theme.dart';
 import '../../core/theme/m3_tokens.dart';
 
 // ---------------- 顶栏 ----------------
 
-class _TopBar extends StatelessWidget {
-  const _TopBar({
+class TopBar extends StatelessWidget {
+  const TopBar({
     required this.title,
     required this.subtitle,
     required this.onBack,
@@ -73,8 +74,8 @@ class _TopBar extends StatelessWidget {
 
 // ---------------- 底栏 ----------------
 
-class _BottomBar extends StatelessWidget {
-  const _BottomBar({
+class BottomBar extends StatelessWidget {
+  const BottomBar({
     required this.currentPage,
     required this.pageCount,
     required this.zoom,
@@ -182,13 +183,11 @@ class _Tool extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.onTap,
-    this.active = false,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback onTap;
-  final bool active;
 
   @override
   Widget build(BuildContext context) {
@@ -206,24 +205,20 @@ class _Tool extends StatelessWidget {
               width: 44,
               height: 30,
               decoration: BoxDecoration(
-                color: active
-                    ? scheme.secondaryContainer
-                    : Colors.transparent,
+                color: Colors.transparent,
                 borderRadius: BorderRadius.circular(M3Shape.full),
               ),
               child: Icon(
                 icon,
                 size: 20,
-                color: active
-                    ? scheme.onSecondaryContainer
-                    : scheme.onSurfaceVariant,
+                color: scheme.onSurfaceVariant,
               ),
             ),
             const SizedBox(height: 2),
             Text(
               label,
               style: theme.textTheme.labelSmall?.copyWith(
-                color: active ? scheme.onSurface : scheme.onSurfaceVariant,
+                color: scheme.onSurfaceVariant,
               ),
             ),
           ],
@@ -280,10 +275,7 @@ class SearchPanel extends StatelessWidget {
                       autofocus: true,
                       textInputAction: TextInputAction.search,
                       onSubmitted: onQuery,
-                      onChanged: (v) {
-                        onQuery(v);
-                        setState(() {});
-                      },
+                      onChanged: onQuery,
                       decoration: const InputDecoration(
                         hintText: '搜索本文档',
                         prefixIcon: Icon(Icons.search_rounded),
@@ -393,8 +385,8 @@ class AnnotationBubble extends StatelessWidget {
 
 // ---------------- 高亮选色 ----------------
 
-class _ColorPickerSheet extends StatelessWidget {
-  const _ColorPickerSheet({required this.colors});
+class ColorPickerSheet extends StatelessWidget {
+  const ColorPickerSheet({required this.colors});
 
   final List<Color> colors;
 

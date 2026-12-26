@@ -10,7 +10,7 @@
 //
 // 见 pdf-reader-design/08-设计系统.md
 
-import 'package:flutter/material.dart';
+import 'package:flutter/animation.dart';
 
 /// Expressive 形状尺度（对应官方 ShapeTokens）
 abstract final class M3Shape {
@@ -78,54 +78,6 @@ abstract final class M3Motion {
   static const standard = Cubic(0.2, 0.0, 0.0, 1.0);
   static const emphasized = Cubic(0.2, 0.0, 0.0, 1.0);
   static const decelerate = Cubic(0.0, 0.0, 0.0, 1.0);
-}
-
-/// cubic-bezier 缓动曲线
-@immutable
-class Cubic implements Curve {
-  const Cubic(this.x1, this.y1, this.x2, this.y2);
-
-  final double x1, y1, x2, y2;
-
-  @override
-  double transform(double t) {
-    // 解 x(t) = t 的参数 u，再用 u 求 y —— 牛顿迭代 + 二分回退
-    if (t <= 0) return 0;
-    if (t >= 1) return 1;
-
-    double u = t;
-    for (int i = 0; i < 8; i++) {
-      final x = _bezier(u, x1, x2) - t;
-      if (x.abs() < 1e-7) break;
-      final dx = _bezierDeriv(u, x1, x2);
-      if (dx.abs() < 1e-9) break;
-      u -= x / dx;
-    }
-    // 二分修正
-    double lo = 0, hi = 1;
-    u = u.clamp(0.0, 1.0);
-    for (int i = 0; i < 12; i++) {
-      final x = _bezier(u, x1, x2);
-      if ((x - t).abs() < 1e-7) break;
-      if (x < t) {
-        lo = u;
-      } else {
-        hi = u;
-      }
-      u = (lo + hi) / 2;
-    }
-    return _bezier(u, y1, y2);
-  }
-
-  static double _bezier(double t, double a, double b) {
-    final mt = 1 - t;
-    return 3 * mt * mt * t * a + 3 * mt * t * t * b + t * t * t;
-  }
-
-  static double _bezierDeriv(double t, double a, double b) {
-    final mt = 1 - t;
-    return 3 * mt * mt * a + 6 * mt * t * (b - a) + 3 * t * t * (1 - b);
-  }
 }
 
 /// Expressive 的 spring 参数（保留原值，便于需要物理弹簧时使用）
