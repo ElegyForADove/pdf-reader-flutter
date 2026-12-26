@@ -342,7 +342,7 @@ class _DocTile extends StatelessWidget {
                   builder: (_) => AlertDialog(
                     title: Text(doc.title),
                     content: Text(
-                      '页数：${doc.pageCount}\n'
+                      '页数：${doc.pageCount > 0 ? doc.pageCount : "未读取（打开一次后自动获取）"}\n'
                       '大小：${_size(doc.fileSize)}\n'
                       '进度：${(doc.progress * 100).round()}%\n'
                       '批注：${repo.annotationsOf(doc.id).length} 条',

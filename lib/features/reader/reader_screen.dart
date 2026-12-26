@@ -119,7 +119,11 @@ class _ReaderScreenState extends State<ReaderScreen>
       _engine.goToPage(last);
       _currentPage = last;
     }
-    widget.repo.updateProgress(widget.doc.id, page: _currentPage);
+    widget.repo.updateProgress(
+      widget.doc.id,
+      page: _currentPage,
+      pageCount: _pageCount,
+    );
     if (mounted) setState(() {});
   }
 
@@ -140,7 +144,11 @@ class _ReaderScreenState extends State<ReaderScreen>
       final p = _engine.currentPage;
       if (p != _currentPage) {
         setState(() => _currentPage = p);
-        widget.repo.updateProgress(widget.doc.id, page: p);
+        widget.repo.updateProgress(
+          widget.doc.id,
+          page: p,
+          pageCount: _pageCount > 0 ? _pageCount : null,
+        );
       }
     });
   }
@@ -324,6 +332,9 @@ class _ReaderScreenState extends State<ReaderScreen>
                                   widget.repo.updateProgress(
                                     widget.doc.id,
                                     page: d.newPageNumber - 1,
+                                    pageCount: _pageCount > 0
+                                        ? _pageCount
+                                        : null,
                                   );
                                 },
                                 onTextSelectionChanged: (d) {
