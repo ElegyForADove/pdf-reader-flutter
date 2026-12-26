@@ -5,6 +5,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/data/importer.dart';
 import '../../core/data/models.dart';
 import '../../core/data/repository.dart';
 import '../../core/theme/m3_theme.dart';
@@ -153,17 +154,55 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
+  bool _picking = false;
+
   Future<void> _pickFiles() async {
-    // 导入由 Android 侧的 SAF Intent 完成，见 main.dart 的 MethodChannel
+    if (_picking) return;
+    setState(() => _picking = true);
+    // 导入由 Android 侧的 SAF Intent 完成（MainActivity.pickFiles）
     try {
-      await const MethodChannel('pdf_reader/import')
-          .invokeMethod('pickFiles');
+      final raw = await const MethodChannel('pdf_reader/import')
+          .invokeMethod<List<dynamic>>('pickFiles');
+      if (raw == null || raw.isEmpty) return;
+
+      final importer = Importer(widget.repo);
+      var added = 0;
+      String? firstError;
+      for (final item in raw) {
+        if (item is! Map<Object?, Object?>) continue;
+        final map = item;
+        final uri = map['uri'] as String?;
+        final name = (map['name'] as String?) ?? 'document.pdf';
+        if (uri == null || uri.isEmpty) continue;
+        final sizeNum = map['size'];
+        final size = sizeNum is num ? sizeNum.toInt() : -1;
+        final res = await importer.importFromUri(uri, name, size: size);
+        if (res.ok && !res.skipped) added++;
+        if (res.error != null) firstError ??= res.error;
+      }
+
+      if (mounted) {
+        setState(() {});
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              firstError != null
+                  ? '部分文件导入失败: $firstError'
+                  : added > 0
+                      ? '已导入 $added 个 PDF'
+                      : '文件已在书架中',
+            ),
+          ),
+        );
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('导入失败: $e')),
         );
       }
+    } finally {
+      if (mounted) setState(() => _picking = false);
     }
   }
 

@@ -2,7 +2,7 @@
     <application
         android:label="PDF 阅读器"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@drawable/ic_launcher">
         <!-- 不申请存储权限：用 SAF 由用户逐个授权 -->
         <activity
             android:name=".MainActivity"
