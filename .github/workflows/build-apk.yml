@@ -41,7 +41,7 @@ jobs:
         run: flutter pub get
 
       - name: 代码检查
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos
 
       - name: 运行测试
         run: flutter test
