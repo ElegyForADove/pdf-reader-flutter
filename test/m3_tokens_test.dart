@@ -73,7 +73,8 @@ void main() {
       const c = M3Motion.spatialDefault;
       expect(c.transform(0.0), closeTo(0.0, 1e-6));
       expect(c.transform(1.0), closeTo(1.0, 1e-6));
-      expect(c.transform(0.5), inInclusiveRange(0.0, 1.0));
+      // spatialDefault 为带回弹曲线（终点控制点 y=1.15），中段允许过冲 > 1.0
+      expect(c.transform(0.5), inInclusiveRange(0.0, 1.2));
     });
   });
 
