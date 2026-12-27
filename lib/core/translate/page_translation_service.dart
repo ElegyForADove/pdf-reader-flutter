@@ -9,6 +9,7 @@
 //
 // 结果是一张「译文页」图片：图片、表格线、页眉页脚都保持原样，只有文字变成译文。
 
+
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
@@ -209,7 +210,7 @@ class PageTranslationService {
 }
 
 /// isolate 入口：提取一页文字
-({List<List<Object>> lines, double pageWidth, double pageHeight})
+Future<({List<List<Object>> lines, double pageWidth, double pageHeight})>
     _extractLinesEntry((Uint8List, int) args) {
   return extractPageLines(args.$1, args.$2);
 }

@@ -189,8 +189,9 @@ List<String> reflowTranslationToLines(
     final line = lines[i];
     final lineLen = line.text.trim().length;
     // 最后一行把剩下的都吃掉
-    final quota = (i == lines.length - 1)
-        ? int.maxFinite
+    final bool isLast = i == lines.length - 1;
+    final int quota = isLast
+        ? trimmed.length + 1
         : math.max(1, (trimmed.length * lineLen / totalOriginal).round());
     final sb = StringBuffer();
     var used = 0;

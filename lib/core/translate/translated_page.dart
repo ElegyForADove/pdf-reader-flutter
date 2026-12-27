@@ -11,8 +11,6 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/painting.dart';
-
 import 'page_text_layout.dart';
 
 /// 一页的翻译结果：每行原文对应的译文（行序与原文一致）

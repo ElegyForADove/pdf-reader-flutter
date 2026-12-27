@@ -28,9 +28,6 @@ class TranslatedPageArea extends StatefulWidget {
 }
 
 class _TranslatedPageAreaState extends State<TranslatedPageArea> {
-  /// 渲染用的目标宽度（按屏幕宽度 × 像素比，控制在合理范围）
-  double _targetWidth = 0;
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -40,9 +37,8 @@ class _TranslatedPageAreaState extends State<TranslatedPageArea> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final dpr = MediaQuery.devicePixelRatioOf(context);
-        // 页面渲染分辨率：宽度按屏幕宽度的 2 倍左右，兼顾清晰度与内存
+        // 页面渲染分辨率：宽度按屏幕宽度的 1.6 倍左右，兼顾清晰度与内存
         final targetPx = (constraints.maxWidth * dpr * 1.6).clamp(600.0, 1600.0);
-        _targetWidth = targetPx;
 
         final pageRatio = result.pageHeight > 0
             ? result.pageHeight / result.pageWidth

@@ -623,7 +623,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     return Column(
       children: [
         Expanded(
-          child: _TranslatedPageArea(
+          child: TranslatedPageArea(
             pageIndex: _currentPage,
             pageCount: _pageCount,
             result: result,

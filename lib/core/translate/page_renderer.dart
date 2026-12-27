@@ -6,6 +6,7 @@
 //
 // 返回的是 RGBA8888 原始像素（PDFium FPDFBitmap 的内存格式），不是 PNG。
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -118,12 +119,12 @@ Future<({List<List<Object>> lines, double pageWidth, double pageHeight})>
       return (lines: const [], pageWidth: 0, pageHeight: 0);
     }
     final page = doc.pages[pageIndex];
-    var size = page.size;
+    final pageSize = page.size;
     // 旋转 90/270 时宽高互换（与引擎 _calculateSize 的处理保持一致）
-    if (page.rotation == pdf_lib.PdfPageRotateAngle.rotateAngle90 ||
-        page.rotation == pdf_lib.PdfPageRotateAngle.rotateAngle270) {
-      size = Size(size.height, size.width);
-    }
+    final bool swapped = page.rotation == pdf_lib.PdfPageRotateAngle.rotateAngle90 ||
+        page.rotation == pdf_lib.PdfPageRotateAngle.rotateAngle270;
+    final double pageWidth = swapped ? pageSize.height : pageSize.width;
+    final double pageHeight = swapped ? pageSize.width : pageSize.height;
 
     final extractor = pdf_lib.PdfTextExtractor(doc);
     final textLines = extractor.extractTextLines(
@@ -145,7 +146,7 @@ Future<({List<List<Object>> lines, double pageWidth, double pageHeight})>
         fontSize: l.fontSize > 0 ? l.fontSize : (b.height * 0.8),
       ).toTransferable());
     }
-    return (lines: out, pageWidth: size.width, pageHeight: size.height);
+    return (lines: out, pageWidth: pageWidth, pageHeight: pageHeight);
   } finally {
     doc.dispose();
   }

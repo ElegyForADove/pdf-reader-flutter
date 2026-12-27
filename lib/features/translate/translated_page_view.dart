@@ -3,15 +3,14 @@
 // 把「抹掉原文的页面位图」和「按原坐标绘制的译文层」叠在一起，
 // 效果就是：页面上原来的英文被替换成中文，排版位置保持不变。
 
+import 'dart:async';
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
 import '../../core/theme/m3_tokens.dart';
 import '../../core/translate/page_renderer.dart';
-import '../../core/translate/page_text_layout.dart';
 import '../../core/translate/translated_page.dart';
 
 /// 单页译文视图（自绘，不依赖 PDF 引擎）
@@ -48,17 +47,21 @@ class TranslatedPageView extends StatelessWidget {
                 : const CircularProgressIndicator(),
           );
         }
-        final spans = buildTranslatedSpans(page, bitmap.width, bitmap.height);
+        final spans = buildTranslatedSpans(
+          page,
+          bitmap.width.toDouble(),
+          bitmap.height.toDouble(),
+        );
 
         return Container(
           color: Colors.white,
           child: Stack(
             children: [
               Positioned.fill(
-                child: Image(
+                child: RawImage(
                   image: image,
                   fit: BoxFit.fill,
-                  gaplessPlayback: true,
+                  filterQuality: FilterQuality.medium,
                 ),
               ),
               // 译文层
