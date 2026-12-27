@@ -193,6 +193,70 @@ class BottomBar extends StatelessWidget {
   }
 }
 
+// ---------------- 译文模式底栏 ----------------
+
+/// 译文模式下的底栏：上一页 / 页码 / 下一页 / 退出译文
+class TranslationBottomBar extends StatelessWidget {
+  const TranslationBottomBar({
+    super.key,
+    required this.currentPage,
+    required this.pageCount,
+    required this.onPrev,
+    required this.onNext,
+    required this.onExit,
+  });
+
+  final int currentPage;
+  final int pageCount;
+  final VoidCallback? onPrev;
+  final VoidCallback? onNext;
+  final VoidCallback onExit;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Material(
+      color: scheme.surfaceContainer,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(6, 6, 6, 6),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              IconButton(
+                onPressed: onPrev,
+                icon: const Icon(Icons.chevron_left_rounded),
+                tooltip: '上一页',
+              ),
+              Expanded(
+                child: Center(
+                  child: Text(
+                    '第 ${currentPage + 1} / ${pageCount > 0 ? pageCount : '-'} 页 · 译文',
+                    style: theme.textTheme.labelMedium
+                        ?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ),
+              ),
+              IconButton(
+                onPressed: onNext,
+                icon: const Icon(Icons.chevron_right_rounded),
+                tooltip: '下一页',
+              ),
+              TextButton.icon(
+                onPressed: onExit,
+                icon: const Icon(Icons.close_rounded, size: 18),
+                label: const Text('原文'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _Tool extends StatelessWidget {
   const _Tool({
     required this.icon,

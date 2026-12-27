@@ -1,7 +1,7 @@
 name: pdf_reader
 description: "Material 3 Expressive 风格的安卓 PDF 阅读器"
 publish_to: 'none'
-version: 0.1.7
+version: 0.1.8
 
 environment:
   sdk: ^3.14.0
@@ -14,6 +14,8 @@ dependencies:
   syncfusion_flutter_pdfviewer: ^36.1.30
   # 用于导入时读取 PDF 总页数（与 viewer 内置版本一致）
   syncfusion_flutter_pdf: 36.1.30
+  # 译文模式直接调用引擎的原生 PDFium 渲染接口，取出页面位图做译文叠加
+  syncfusion_pdfviewer_platform_interface: 36.1.30
 
   # 本地路径
   path_provider: ^2.1.5

@@ -17,7 +17,11 @@ import '../../core/data/models.dart';
 import '../../core/data/repository.dart';
 import '../../core/theme/m3_colors.dart';
 import '../../core/theme/m3_tokens.dart';
-import '../translate/translation_sheet.dart';
+import '../../core/translate/page_translation_service.dart';
+import '../../core/translate/translate_service.dart';
+import '../translate/translated_page_area.dart';
+import '../translate/translated_page_view.dart';
+import '../translate/translate_settings.dart';
 import 'pdf_engine.dart';
 import 'reader_layout_policy.dart';
 import 'reader_overlays.dart';
@@ -45,6 +49,14 @@ class _ReaderScreenState extends State<ReaderScreen>
   int _pageCount = 0;
   final ValueNotifier<double> _zoomListenable = ValueNotifier<double>(1.0);
   String? _selectedText;
+
+  // ---------- 译文模式 ----------
+  /// 是否处于译文模式（页面直接显示译文，而不是原文）
+  bool _translationMode = false;
+  TranslationUiState _translationState = TranslationUiState.idle;
+  String? _translationMessage;
+  /// 已渲染的译文页缓存：页索引 → 译文页数据
+  final Map<int, PageTranslationResult> _translatedPages = {};
 
   Timer? _immersiveTimer;
   Timer? _progressTimer;
@@ -167,6 +179,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     _searchCtrl.dispose();
     _zoomListenable.dispose();
     _engine.dispose();
+    PageTranslationService.instance.reset(null);
     _restoreSystemUi();
     super.dispose();
   }
@@ -412,71 +425,214 @@ class _ReaderScreenState extends State<ReaderScreen>
     );
   }
 
-  // ---------- 翻译 ----------
+  // ---------- 译文模式 ----------
 
-  /// 翻译当前选中的文字（优先用回调缓存的选中内容）
-  void _translateSelection() {
-    final cached = (_selectedText ?? '').trim();
-    final text = cached.isNotEmpty ? cached : _engine.selectedText.trim();
-    if (text.isEmpty) {
-      _toast('请先长按选中要翻译的文字');
+  /// 进入/退出译文模式
+  Future<void> _toggleTranslationMode() async {
+    if (_translationMode) {
+      _exitTranslationMode();
       return;
     }
-    _showToolbars();
-    showTranslationSheet(
-      context,
-      repo: widget.repo,
-      sourceText: text,
-      sourceLabel: '第 ${_currentPage + 1} 页选中文字',
-    );
-  }
-
-  /// 提取当前页文本并翻译
-  Future<void> _translateCurrentPage() async {
     if (!_engine.isLoaded) {
       _toast('文档还在加载，请稍候');
       return;
     }
-    _showToolbars();
-    BuildContext? dialogCtx;
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) {
-        dialogCtx = ctx;
-        return const Center(child: CircularProgressIndicator());
-      },
-    );
-    String text;
-    try {
-      final page = _engine.controller.pageNumber - 1;
-      text = await _engine.extractPageText(page < 0 ? _currentPage : page);
-    } catch (e) {
-      if (mounted && dialogCtx != null && dialogCtx!.mounted) {
-        Navigator.of(dialogCtx!).pop();
-      }
-      _toast('提取本页文字失败：$e');
-      return;
-    }
-    if (!mounted) return;
-    if (dialogCtx != null && dialogCtx!.mounted) {
-      Navigator.of(dialogCtx!).pop(); // 关闭加载圈
-    }
+    final bytes = _engine.bytes;
+    if (bytes == null) return;
 
-    final trimmed = text.trim();
-    if (trimmed.isEmpty) {
-      _toast('这一页没有可提取的文字（纯图片页需 OCR 功能）');
-      return;
+    PageTranslationService.instance.reset(bytes);
+    _translatedPages.clear();
+    setState(() {
+      _translationMode = true;
+      _translationState = TranslationUiState.translating;
+      _translationMessage = null;
+    });
+    await _ensureTranslatedPage(_currentPage);
+  }
+
+  void _exitTranslationMode() {
+    setState(() {
+      _translationMode = false;
+      _translationState = TranslationUiState.idle;
+      _translationMessage = null;
+    });
+  }
+
+  /// 确保某页译文就绪（提取 → 翻译 → 回填）
+  Future<void> _ensureTranslatedPage(int pageIndex) async {
+    if (pageIndex < 0) return;
+    if (_translatedPages.containsKey(pageIndex)) return;
+
+    setState(() {
+      _translationState = TranslationUiState.translating;
+      _translationMessage = null;
+    });
+
+    try {
+      final config = widget.repo.translationConfig;
+      final result = await PageTranslationService.instance.translatePage(
+        pageIndex,
+        config,
+      );
+      if (!mounted || !_translationMode) return;
+      setState(() {
+        _translatedPages[pageIndex] = result;
+        _translationState = TranslationUiState.done;
+      });
+    } on TranslationFailure catch (e) {
+      if (!mounted || !_translationMode) return;
+      setState(() {
+        _translationState = TranslationUiState.failed;
+        _translationMessage = e.message;
+      });
+    } catch (e) {
+      if (!mounted || !_translationMode) return;
+      setState(() {
+        _translationState = TranslationUiState.failed;
+        _translationMessage = '$e';
+      });
     }
-    showTranslationSheet(
-      context,
-      repo: widget.repo,
-      sourceText: trimmed,
-      sourceLabel: '第 ${_currentPage + 1} 页全文',
-    );
+  }
+
+  /// 译文模式下翻页
+  void _onTranslatedPageChanged(int pageIndex) {
+    if (pageIndex == _currentPage) return;
+    setState(() => _currentPage = pageIndex);
+    _scheduleProgressSave(pageIndex);
+    _ensureTranslatedPage(pageIndex);
+    // 预翻译下一页，翻起来更顺
+    if (pageIndex + 1 < _pageCount) {
+      PageTranslationService.instance
+          .translatePage(pageIndex + 1, widget.repo.translationConfig)
+          .then((r) {
+        if (mounted) _translatedPages[pageIndex + 1] = r;
+      }).catchError((_) {});
+    }
   }
 
   // ---------- 构建 ----------
+
+  /// 译文模式下的页面区：自绘译文页 + 自己的翻页控件
+  Widget _buildTranslatedPageArea() {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final result = _translatedPages[_currentPage];
+
+    if (_translationState == TranslationUiState.failed) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.error_outline_rounded,
+                  size: 40, color: scheme.error),
+              const SizedBox(height: 12),
+              Text('翻译失败', style: theme.textTheme.titleMedium),
+              const SizedBox(height: 8),
+              Text(
+                _translationMessage ?? '未知错误',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: scheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  FilledButton.tonalIcon(
+                    onPressed: () {
+                      PageTranslationService.instance
+                          .translatePage(
+                            _currentPage,
+                            widget.repo.translationConfig,
+                            force: true,
+                          )
+                          .then((r) {
+                        if (!mounted) return;
+                        setState(() {
+                          _translatedPages[_currentPage] = r;
+                          _translationState = TranslationUiState.done;
+                        });
+                      }).catchError((e) {
+                        if (!mounted) return;
+                        setState(() {
+                          _translationState = TranslationUiState.failed;
+                          _translationMessage = '$e';
+                        });
+                      });
+                    },
+                    icon: const Icon(Icons.refresh_rounded, size: 18),
+                    label: const Text('重试'),
+                  ),
+                  TextButton(
+                    onPressed: _exitTranslationMode,
+                    child: const Text('退出译文模式'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (result == null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator(),
+            const SizedBox(height: 16),
+            Text(
+              '正在翻译第 ${_currentPage + 1} 页…',
+              style: theme.textTheme.bodyMedium
+                  ?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (result.lines.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.image_not_supported_outlined,
+                  size: 40, color: scheme.onSurfaceVariant),
+              const SizedBox(height: 12),
+              Text(
+                '这一页没有文字（图片扫描页暂不支持）',
+                style: theme.textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 16),
+              TextButton(
+                onPressed: _exitTranslationMode,
+                child: const Text('退出译文模式'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      children: [
+        Expanded(
+          child: _TranslatedPageArea(
+            pageIndex: _currentPage,
+            pageCount: _pageCount,
+            result: result,
+            onPageChanged: _onTranslatedPageChanged,
+          ),
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -512,7 +668,9 @@ class _ReaderScreenState extends State<ReaderScreen>
                         ? _ErrorView(error: _error!, onRetry: _load)
                         : _loading || _engine.bytes == null
                             ? const Center(child: CircularProgressIndicator())
-                            : sf.SfPdfViewer.memory(
+                            : _translationMode
+                                ? _buildTranslatedPageArea()
+                                : sf.SfPdfViewer.memory(
                                 _engine.bytes!,
                                 key: _engine.stateKey,
                                 controller: _engine.controller,
@@ -580,7 +738,7 @@ class _ReaderScreenState extends State<ReaderScreen>
                         '第 ${_currentPage + 1} / ${_pageCount > 0 ? _pageCount : '-'} 页'
                         '${_layoutMode == ReaderLayout.pager ? ' · 单页' : ''}',
                     onBack: _exitReader,
-                    onTranslate: _translateCurrentPage,
+                    onTranslate: _toggleTranslationMode,
                     onMenu: _showMenu,
                   ),
                 ),
@@ -595,37 +753,51 @@ class _ReaderScreenState extends State<ReaderScreen>
                 right: 0,
                 child: IgnorePointer(
                   ignoring: !_toolbarVisible,
-                  child: BottomBar(
-                    currentPage: _currentPage,
-                    pageCount: _pageCount,
-                    zoomListenable: _zoomListenable,
-                    onZoomIn: () {
-                      final next =
-                          (_engine.controller.zoomLevel * 1.25).clamp(1.0, 5.0).toDouble();
-                      _engine.controller.zoomLevel = next;
-                      _zoomListenable.value = next;
-                    },
-                    onZoomOut: () {
-                      final next =
-                          (_engine.controller.zoomLevel / 1.25).clamp(1.0, 5.0).toDouble();
-                      _engine.controller.zoomLevel = next;
-                      _zoomListenable.value = next;
-                    },
-                    onHighlight: _addHighlight,
-                    onNote: _addNote,
-                    onCopy: _copySelection,
-                    onSearch: () {
-                      _immersiveTimer?.cancel();
-                      setState(() {
-                        _toolbarVisible = true;
-                        _immersive = false;
-                        _searching = true;
-                      });
-                      _applySystemUiForImmersive(false);
-                    },
-                    onOutline: _showOutline,
-                    onMore: _showMoreTools,
-                  ),
+                  child: _translationMode
+                      ? TranslationBottomBar(
+                          currentPage: _currentPage,
+                          pageCount: _pageCount,
+                          onPrev: _currentPage > 0
+                              ? () => _onTranslatedPageChanged(_currentPage - 1)
+                              : null,
+                          onNext: _currentPage < _pageCount - 1
+                              ? () => _onTranslatedPageChanged(_currentPage + 1)
+                              : null,
+                          onExit: _exitTranslationMode,
+                        )
+                      : BottomBar(
+                          currentPage: _currentPage,
+                          pageCount: _pageCount,
+                          zoomListenable: _zoomListenable,
+                          onZoomIn: () {
+                            final next = (_engine.controller.zoomLevel * 1.25)
+                                .clamp(1.0, 5.0)
+                                .toDouble();
+                            _engine.controller.zoomLevel = next;
+                            _zoomListenable.value = next;
+                          },
+                          onZoomOut: () {
+                            final next = (_engine.controller.zoomLevel / 1.25)
+                                .clamp(1.0, 5.0)
+                                .toDouble();
+                            _engine.controller.zoomLevel = next;
+                            _zoomListenable.value = next;
+                          },
+                          onHighlight: _addHighlight,
+                          onNote: _addNote,
+                          onCopy: _copySelection,
+                          onSearch: () {
+                            _immersiveTimer?.cancel();
+                            setState(() {
+                              _toolbarVisible = true;
+                              _immersive = false;
+                              _searching = true;
+                            });
+                            _applySystemUiForImmersive(false);
+                          },
+                          onOutline: _showOutline,
+                          onMore: _showMoreTools,
+                        ),
                 ),
               ),
 
@@ -656,8 +828,24 @@ class _ReaderScreenState extends State<ReaderScreen>
                   ),
                 ),
 
+              // ---- 译文模式状态条 ----
+              if (_translationMode)
+                Positioned(
+                  top: MediaQuery.of(context).padding.top + 60,
+                  left: 0,
+                  right: 0,
+                  child: Center(
+                    child: TranslationStatusBar(
+                      state: _translationState,
+                      pageNumber: _currentPage + 1,
+                      message: _translationMessage,
+                      onCancel: _exitTranslationMode,
+                    ),
+                  ),
+                ),
+
               // ---- 选中文字后的浮动操作条 ----
-              if ((_selectedText ?? '').trim().isNotEmpty)
+              if (!_translationMode && (_selectedText ?? '').trim().isNotEmpty)
                 Positioned(
                   bottom: _toolbarVisible ? 92 : 20,
                   left: 0,
@@ -673,14 +861,9 @@ class _ReaderScreenState extends State<ReaderScreen>
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            TextButton.icon(
-                              onPressed: _translateSelection,
-                              icon: Icon(Icons.translate_rounded,
-                                  size: 18, color: scheme.onPrimaryContainer),
-                              label: Text(
-                                '翻译选中内容',
-                                style: TextStyle(color: scheme.onPrimaryContainer),
-                              ),
+                            Text(
+                              '已选中文字',
+                              style: TextStyle(color: scheme.onPrimaryContainer),
                             ),
                             IconButton(
                               tooltip: '清除选中',
@@ -840,21 +1023,11 @@ class _ReaderScreenState extends State<ReaderScreen>
               const Divider(height: 1),
             ListTile(
               leading: const Icon(Icons.translate_rounded),
-              title: const Text('翻译选中文字'),
-              subtitle: Text(
-                (_selectedText ?? '').isEmpty
-                    ? '未选中文字（点这里可翻译本页）'
-                    : (_selectedText!.length > 24
-                        ? '${_selectedText!.substring(0, 24)}…'
-                        : _selectedText!),
-              ),
+              title: Text(_translationMode ? '退出译文模式' : '译文模式（页面上显示译文）'),
+              subtitle: const Text('把整页原文替换成译文，保持原来的排版位置'),
               onTap: () {
                 Navigator.pop(ctx);
-                if ((_selectedText ?? '').trim().isEmpty) {
-                  _translateCurrentPage();
-                } else {
-                  _translateSelection();
-                }
+                _toggleTranslationMode();
               },
             ),
             ListTile(
