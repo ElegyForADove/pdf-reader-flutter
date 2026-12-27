@@ -1,6 +1,6 @@
 # PDF 阅读器 · Flutter 实现
 
-Material 3 Expressive 风格的安卓 PDF 阅读器。当前版本 **v0.1.5**，通过 GitHub Actions 构建 release APK。
+Material 3 Expressive 风格的安卓 PDF 阅读器。当前版本 **v0.1.6**，通过 GitHub Actions 构建 release APK。
 
 > 设计文档：[`../pdf-reader-design/`](../pdf-reader-design/)
 > 视觉样板：[`../output/pdf-reader-design-sample.html`](../output/pdf-reader-design-sample.html)
@@ -145,6 +145,7 @@ test/m3_tokens_test.dart            设计令牌单元测试（15 个）
 | 0.1.3 | 修复「文档信息」关闭按钮 context 失效；默认改连续滚动；高亮调亮；统一手势与按钮缩放 |
 | **0.1.4** | 底栏精简为 5 项固定宽胶囊防溢出；「更多」菜单加翻页；分离页数回填与进度保存 |
 | **0.1.5** | 自适应图标消除超椭圆白边；≥120 页自动单页模式 + 原地切换不重启；单击 `onTap` 切换沉浸并隐藏系统栏；缩放局部刷新、进度防抖串行写入、导入页数后台解析 |
+| **0.1.6** | 翻译功能：Bing 免费翻译（默认）+ Google 兜底 + 自定义 OpenAI 兼容接口；选中文字浮动「翻译选中内容」、顶栏翻译本页（isolate 提取）；结果弹窗支持切换目标语言/复制/缓存 |
 
 ---
 
