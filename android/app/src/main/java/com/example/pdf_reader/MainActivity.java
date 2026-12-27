@@ -50,6 +50,9 @@ public class MainActivity extends FlutterActivity {
                             case "readBytes":
                                 readBytes(call, result);
                                 break;
+                            case "translate":
+                                translate(call, result);
+                                break;
                             default:
                                 result.notImplemented();
                         }
@@ -92,6 +95,54 @@ public class MainActivity extends FlutterActivity {
         } catch (Exception e) {
             result.error("read_failed", e.getMessage(), null);
         }
+    }
+
+    /**
+     * 翻译请求（放到后台线程，避免阻塞 UI 线程）。
+     *
+     * 网络请求走 Android 原生 HttpURLConnection，详见 HttpBridge 的说明。
+     */
+    private void translate(MethodCall call, MethodChannel.Result result) {
+        final String provider = call.argument("provider");
+        final String text = call.argument("text");
+        final String toLang = call.argument("to");
+        final String googleTo = call.argument("googleTo");
+        final String baseUrl = call.argument("baseUrl");
+        final String model = call.argument("model");
+        final String apiKey = call.argument("apiKey");
+        final String targetLabel = call.argument("targetLabel");
+
+        if (text == null || text.trim().isEmpty()) {
+            result.error("empty_text", "没有可翻译的文字", null);
+            return;
+        }
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String body;
+                    if ("bing".equals(provider)) {
+                        body = HttpBridge.translateWithBing(text, toLang);
+                    } else if ("google".equals(provider)) {
+                        body = HttpBridge.translateWithGoogle(text, googleTo);
+                    } else if ("custom".equals(provider)) {
+                        body = HttpBridge.translateWithOpenAi(text, baseUrl, model, apiKey,
+                                targetLabel == null ? "中文" : targetLabel);
+                    } else {
+                        result.error("bad_provider", "未知的翻译源：" + provider, null);
+                        return;
+                    }
+                    result.success(body);
+                } catch (Exception e) {
+                    String msg = e.getMessage();
+                    if (msg == null || msg.isEmpty()) {
+                        msg = e.getClass().getSimpleName();
+                    }
+                    result.error("translate_failed", msg, null);
+                }
+            }
+        }, "pdf-translate").start();
     }
 
     private byte[] readAll(Uri uri) throws Exception {

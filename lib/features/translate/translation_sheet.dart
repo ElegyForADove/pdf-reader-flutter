@@ -403,6 +403,8 @@ class _TranslateSettingsScreenState extends State<TranslateSettingsScreen> {
       TextEditingController(text: widget.repo.customApiKey);
   bool _obscureKey = true;
   bool _saved = false;
+  bool _testing = false;
+  Map<String, String>? _testResult;
 
   @override
   void dispose() {
@@ -427,8 +429,35 @@ class _TranslateSettingsScreenState extends State<TranslateSettingsScreen> {
     );
   }
 
+  Future<void> _runTest() async {
+    setState(() {
+      _testing = true;
+      _testResult = null;
+    });
+    final cfg = TranslationConfig(
+      provider: _provider,
+      targetLang: _targetLang,
+      customBaseUrl: _baseUrlCtrl.text.trim(),
+      customModel: _modelCtrl.text.trim(),
+      customApiKey: _apiKeyCtrl.text.trim(),
+    );
+    Map<String, String> result;
+    try {
+      result = await TranslationService.instance.diagnose(cfg);
+    } catch (e) {
+      result = {'诊断失败': '$e'};
+    }
+    if (!mounted) return;
+    setState(() {
+      _testing = false;
+      _testResult = result;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
@@ -548,6 +577,42 @@ class _TranslateSettingsScreenState extends State<TranslateSettingsScreen> {
               icon: const Icon(Icons.check_rounded),
               label: const Text('保存设置'),
             ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _testing ? null : _runTest,
+              icon: _testing
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.network_check_rounded),
+              label: Text(_testing ? '正在测试…' : '测试翻译源'),
+            ),
+            if (_testResult != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(M3Shape.medium),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final e in _testResult!.entries)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 3),
+                        child: Text(
+                          '${e.key}\n${e.value}',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
       ),

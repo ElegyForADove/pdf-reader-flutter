@@ -73,5 +73,20 @@ void main() {
       const body = '{"error":{"message":"Invalid API key"}}';
       expect(() => parseOpenAiResponse(body), throwsA(isA<TranslationFailure>()));
     });
+
+    test('parseGoogleResponse 解析原生通道返回的 Google 响应', () {
+      const body = '[[["你好世界","Hello world",null,null,10]],null,"en"]';
+      expect(parseGoogleResponse(body), '你好世界');
+    });
+
+    test('原生通道真实响应能被 parseBingResponse 正确解析', () {
+      // 取自原生 HttpBridge 实测返回的原始报文
+      const body = '[{"translations":[{"text":"你好，世界，这是一个PDF阅读器。",'
+          '"to":"zh-Hans","transliteration":{"text":"Nǐ hǎo","script":"Latn"}}],'
+          '"usedLLM":true,"detectedLanguage":{"language":"en"}}]';
+      final r = parseBingResponse(body);
+      expect(r.text, '你好，世界，这是一个PDF阅读器。');
+      expect(r.detected, 'en');
+    });
   });
 }

@@ -10,6 +10,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 enum TranslationProvider {
   auto,
@@ -193,6 +194,22 @@ List<String> splitTextForTranslate(String raw, {int maxLen = 900}) {
   return (text: tr['text'] as String, detected: detected);
 }
 
+/// 从 Google 免费接口响应解析译文（纯函数，可单测）
+@visibleForTesting
+String parseGoogleResponse(String body) {
+  final decoded = jsonDecode(body);
+  if (decoded is! List || decoded.isEmpty || decoded[0] is! List) {
+    throw const TranslationFailure('Google 返回格式异常');
+  }
+  final sb = StringBuffer();
+  for (final seg in decoded[0] as List) {
+    if (seg is List && seg.isNotEmpty && seg[0] is String) sb.write(seg[0]);
+  }
+  final out = sb.toString().trim();
+  if (out.isEmpty) throw const TranslationFailure('Google 译文为空');
+  return out;
+}
+
 /// 从 OpenAI chat/completions 响应解析译文（纯函数，可单测）
 @visibleForTesting
 String parseOpenAiResponse(String body) {
@@ -272,33 +289,43 @@ class TranslationService {
 
     for (final chunk in chunks) {
       if (config.provider == TranslationProvider.auto) {
-        // 自动模式：优先 Bing，失败再试 Google
+        // 自动模式：优先 Bing（原生通道），失败再试 Google
         try {
-          final r = await _translateWithBing(chunk, config.targetLang);
+          final r = await _translateChunkViaNative(chunk, config,
+              provider: TranslationProvider.bing);
           parts.add(r.text);
           detected ??= r.detected;
           usedLabel = 'Bing 免费翻译';
-        } catch (_) {
+        } catch (e) {
+          final firstError = e is TranslationFailure ? e.message : '$e';
           try {
-            final r = await _translateWithGoogle(chunk, targetLanguageByCode(config.targetLang).googleCode);
-            parts.add(r);
+            final r = await _translateChunkViaNative(chunk, config,
+                provider: TranslationProvider.google);
+            parts.add(r.text);
             usedLabel = 'Google 免费翻译（兜底）';
-          } on TranslationFailure catch (e) {
-            throw TranslationFailure('免费翻译暂时不可用（${e.message}）。可在「翻译源设置」切换其他源或稍后重试。');
+          } on TranslationFailure catch (e2) {
+            throw TranslationFailure(
+                '免费翻译暂时不可用。Bing：$firstError；Google：${e2.message}。'
+                '可在「翻译源设置」切换其他源，或点「测试翻译源」查看详细诊断。');
           }
         }
       } else {
         switch (config.provider) {
           case TranslationProvider.bing:
-            final r = await _translateWithBing(chunk, config.targetLang);
+            final r = await _translateChunkViaNative(chunk, config,
+                provider: TranslationProvider.bing);
             parts.add(r.text);
             detected ??= r.detected;
             break;
           case TranslationProvider.google:
-            parts.add(await _translateWithGoogle(chunk, targetLanguageByCode(config.targetLang).googleCode));
+            final r = await _translateChunkViaNative(chunk, config,
+                provider: TranslationProvider.google);
+            parts.add(r.text);
             break;
           case TranslationProvider.custom:
-            parts.add(await _translateWithCustom(chunk, config));
+            final r = await _translateChunkViaNative(chunk, config,
+                provider: TranslationProvider.custom);
+            parts.add(r.text);
             break;
           case TranslationProvider.auto:
             break; // 已在上方处理
@@ -323,6 +350,116 @@ class TranslationService {
       return '自定义 AI 接口';
     }
     return c.provider.label;
+  }
+
+  // ---------------- 原生通道（首选） ----------------
+
+  /// 通过 Android 原生 HttpURLConnection 发起翻译。
+  ///
+  /// 优先走原生：Dart 的 dart:io HttpClient 在部分设备上与 bing.com 的
+  /// 会话校验不兼容（实测同一台设备原生通道成功、Dart 通道失败）。
+  /// 原生通道不可用（PlatformException / MissingPluginException）时回退到纯 Dart 实现。
+  Future<({String text, String? detected})> _translateChunkViaNative(
+    String text,
+    TranslationConfig config, {
+    required TranslationProvider provider,
+  }) async {
+    try {
+      final raw = await const MethodChannel('pdf_reader/import').invokeMethod<String>(
+        'translate',
+        {
+          'provider': provider.name,
+          'text': text,
+          'to': config.targetLang,
+          'googleTo': targetLanguageByCode(config.targetLang).googleCode,
+          'baseUrl': config.customBaseUrl,
+          'model': config.customModel,
+          'apiKey': config.customApiKey,
+          'targetLabel': targetLanguageByCode(config.targetLang).label,
+        },
+      );
+      if (raw == null || raw.isEmpty) {
+        throw const TranslationFailure('原生通道返回了空结果');
+      }
+      return _parseNativePayload(raw, provider);
+    } on MissingPluginException {
+      // 没有原生实现（例如在桌面上跑）：退回纯 Dart
+      return _translateChunkViaDart(text, config, provider: provider);
+    } on PlatformException catch (e) {
+      throw TranslationFailure(e.message ?? '原生通道请求失败');
+    }
+  }
+
+  /// 原生侧返回的是服务商的原始响应，这里按不同服务商解析成译文。
+  ({String text, String? detected}) _parseNativePayload(
+    String raw,
+    TranslationProvider provider,
+  ) {
+    switch (provider) {
+      case TranslationProvider.bing:
+        return parseBingResponse(raw);
+      case TranslationProvider.google:
+        return (text: parseGoogleResponse(raw), detected: null);
+      case TranslationProvider.custom:
+        return (text: parseOpenAiResponse(raw), detected: null);
+      case TranslationProvider.auto:
+        return (text: raw, detected: null);
+    }
+  }
+
+  /// 纯 Dart 兜底实现（原生通道不可用时使用）
+  Future<({String text, String? detected})> _translateChunkViaDart(
+    String text,
+    TranslationConfig config, {
+    required TranslationProvider provider,
+  }) async {
+    switch (provider) {
+      case TranslationProvider.bing:
+        return _translateWithBing(text, config.targetLang);
+      case TranslationProvider.google:
+        return (
+          text: await _translateWithGoogle(
+              text, targetLanguageByCode(config.targetLang).googleCode),
+          detected: null,
+        );
+      case TranslationProvider.custom:
+        return (text: await _translateWithCustom(text, config), detected: null);
+      case TranslationProvider.auto:
+        return _translateWithBing(text, config.targetLang);
+    }
+  }
+
+  /// 诊断用：返回各翻译源当前的可用性，用于「测试翻译源」按钮。
+  Future<Map<String, String>> diagnose(TranslationConfig config) async {
+    final probe = 'Hello world';
+    final out = <String, String>{};
+    for (final p in [
+      TranslationProvider.bing,
+      TranslationProvider.google,
+    ]) {
+      try {
+        final r = await _translateChunkViaNative(probe, config, provider: p);
+        out[p.label] = '✅ 正常：${r.text.trim()}';
+      } on TranslationFailure catch (e) {
+        out[p.label] = '❌ 失败：${e.message}';
+      } catch (e) {
+        out[p.label] = '❌ 异常：$e';
+      }
+    }
+    if (config.provider == TranslationProvider.custom &&
+        config.customBaseUrl.isNotEmpty &&
+        config.customApiKey.isNotEmpty) {
+      try {
+        final r = await _translateChunkViaNative(
+            probe, config, provider: TranslationProvider.custom);
+        out['自定义 AI 接口'] = '✅ 正常：${r.text.trim()}';
+      } on TranslationFailure catch (e) {
+        out['自定义 AI 接口'] = '❌ 失败：${e.message}';
+      } catch (e) {
+        out['自定义 AI 接口'] = '❌ 异常：$e';
+      }
+    }
+    return out;
   }
 
   // ---------------- Bing ----------------
