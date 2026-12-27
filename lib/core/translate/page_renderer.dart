@@ -12,7 +12,6 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/painting.dart' show Size;
 import 'package:syncfusion_flutter_pdf/pdf.dart' as pdf_lib;
 import 'package:syncfusion_pdfviewer_platform_interface/pdfviewer_platform_interface.dart';
 
@@ -116,7 +115,7 @@ Future<({List<List<Object>> lines, double pageWidth, double pageHeight})>
   final doc = pdf_lib.PdfDocument(inputBytes: bytes);
   try {
     if (pageIndex < 0 || pageIndex >= doc.pages.count) {
-      return (lines: const [], pageWidth: 0, pageHeight: 0);
+      return (lines: const <List<Object>>[], pageWidth: 0.0, pageHeight: 0.0);
     }
     final page = doc.pages[pageIndex];
     final pageSize = page.size;
