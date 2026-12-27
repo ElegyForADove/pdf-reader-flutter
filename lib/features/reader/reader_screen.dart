@@ -34,6 +34,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     with WidgetsBindingObserver {
   final PdfEngine _engine = PdfEngine();
 
+  late ReaderLayout _layoutMode = widget.repo.layout;
   bool _loading = true;
   bool _immersive = false;
   bool _toolbarVisible = true;
@@ -347,14 +348,20 @@ class _ReaderScreenState extends State<ReaderScreen>
                                   if (!mounted) return;
                                   setState(() => _selectedText = d.selectedText);
                                 },
+                                onZoomLevelChanged: (d) {
+                                  if (!mounted) return;
+                                  setState(() => _zoom = d.newZoomLevel);
+                                },
                                 scrollDirection:
-                                    widget.repo.layout == ReaderLayout.scroll
+                                    _layoutMode == ReaderLayout.scroll
                                         ? sf.PdfScrollDirection.vertical
                                         : sf.PdfScrollDirection.horizontal,
                                 pageLayoutMode:
-                                    widget.repo.layout == ReaderLayout.pager
+                                    _layoutMode == ReaderLayout.pager
                                         ? sf.PdfPageLayoutMode.single
                                         : sf.PdfPageLayoutMode.continuous,
+                                maxZoomLevel: 5,
+                                pageSpacing: 12,
                                 canShowScrollHead: false,
                                 canShowScrollStatus: false,
                                 canShowPaginationDialog: false,
@@ -391,10 +398,18 @@ class _ReaderScreenState extends State<ReaderScreen>
                 currentPage: _currentPage,
                 pageCount: _pageCount,
                 zoom: _zoom,
-                onZoomIn: () =>
-                    setState(() => _zoom = (_zoom * 1.25).clamp(1.0, 5.0)),
-                onZoomOut: () =>
-                    setState(() => _zoom = (_zoom / 1.25).clamp(1.0, 5.0)),
+                onZoomIn: () {
+                  final next =
+                      (_engine.controller.zoomLevel * 1.25).clamp(1.0, 5.0).toDouble();
+                  _engine.controller.zoomLevel = next;
+                  setState(() => _zoom = next);
+                },
+                onZoomOut: () {
+                  final next =
+                      (_engine.controller.zoomLevel / 1.25).clamp(1.0, 5.0).toDouble();
+                  _engine.controller.zoomLevel = next;
+                  setState(() => _zoom = next);
+                },
                 onHighlight: _addHighlight,
                 onNote: _addNote,
                 onCopy: _copySelection,
@@ -470,6 +485,16 @@ class _ReaderScreenState extends State<ReaderScreen>
     );
   }
 
+  Future<void> _switchLayout(ReaderLayout mode) async {
+    await widget.repo.setLayout(mode);
+    if (!mounted) return;
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (_) => ReaderScreen(repo: widget.repo, doc: widget.doc),
+      ),
+    );
+  }
+
   void _showMenu() {
     showModalBottomSheet<void>(
       context: context,
@@ -477,6 +502,31 @@ class _ReaderScreenState extends State<ReaderScreen>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            ListTile(
+              leading: const Icon(Icons.view_agenda_outlined),
+              title: const Text('阅读模式：纵向连续滚动'),
+              selected: _layoutMode == ReaderLayout.scroll,
+              trailing: _layoutMode == ReaderLayout.scroll
+                  ? const Icon(Icons.check_rounded)
+                  : null,
+              onTap: () {
+                Navigator.pop(ctx);
+                _switchLayout(ReaderLayout.scroll);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.swap_horiz_rounded),
+              title: const Text('阅读模式：单页横向翻页'),
+              selected: _layoutMode == ReaderLayout.pager,
+              trailing: _layoutMode == ReaderLayout.pager
+                  ? const Icon(Icons.check_rounded)
+                  : null,
+              onTap: () {
+                Navigator.pop(ctx);
+                _switchLayout(ReaderLayout.pager);
+              },
+            ),
+            const Divider(height: 16),
             RadioListTile<AppThemeMode>(
               value: AppThemeMode.system,
               groupValue: widget.repo.themeMode,

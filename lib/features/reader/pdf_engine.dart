@@ -121,7 +121,7 @@ class PdfEngine {
     if (lines.isEmpty) return false;
     final ann = sf.HighlightAnnotation(textBoundsCollection: lines);
     ann.color = color;
-    ann.opacity = 0.4;
+    ann.opacity = 0.85;
     _controller.addAnnotation(ann);
     return true;
   }

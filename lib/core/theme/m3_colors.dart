@@ -125,17 +125,18 @@ abstract final class M3Colors {
 
   // ---------- 批注高亮色（用户可选的标记色）----------
   // 紫只作小面积点缀，不做大面积纯色填充
-  static const highlightYellow = Color(0xFFFFC93C);
-  static const highlightGreen = Color(0xFF5FCB7B);
-  static const highlightBlue = Color(0xFF4C6FFF);
-  static const highlightPurple = Color(0xFFA855F7);
-  static const highlightRed = Color(0xFFF05252);
+  // 浅色 / 深色统一使用明亮荧光色：PDF 页面本身是白底，亮色高亮最醒目
+  static const highlightYellow = Color(0xFFFFD60A);
+  static const highlightGreen = Color(0xFF5CE66B);
+  static const highlightBlue = Color(0xFF40C4FF);
+  static const highlightPurple = Color(0xFFE879F9);
+  static const highlightRed = Color(0xFFFF6B6B);
 
-  static const highlightDarkYellow = Color(0xFF6E5F2E);
-  static const highlightDarkGreen = Color(0xFF4E7A3A);
-  static const highlightDarkBlue = Color(0xFF3D5FA8);
-  static const highlightDarkPurple = Color(0xFF6B4EA8);
-  static const highlightDarkRed = Color(0xFF8A3A3A);
+  static const highlightDarkYellow = Color(0xFFFFD60A);
+  static const highlightDarkGreen = Color(0xFF5CE66B);
+  static const highlightDarkBlue = Color(0xFF40C4FF);
+  static const highlightDarkPurple = Color(0xFFE879F9);
+  static const highlightDarkRed = Color(0xFFFF6B6B);
 
   /// 批注色板（浅色 / 深色各一套）
   static List<Color> highlights(Brightness b) => switch (b) {

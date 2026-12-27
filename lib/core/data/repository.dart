@@ -23,7 +23,7 @@ class AppRepository extends ChangeNotifier {
 
   // ---------- 设置 ----------
   AppThemeMode _themeMode = AppThemeMode.system;
-  ReaderLayout _layout = ReaderLayout.pager;
+  ReaderLayout _layout = ReaderLayout.scroll;
   bool _keepScreenOn = true;
   bool _autoImmersive = true;
   double _pageSpacing = 16;
@@ -203,7 +203,7 @@ class AppRepository extends ChangeNotifier {
       );
       _layout = ReaderLayout.values.firstWhere(
         (e) => e.name == j['layout'],
-        orElse: () => ReaderLayout.pager,
+        orElse: () => ReaderLayout.scroll,
       );
       _keepScreenOn = j['keepScreenOn'] as bool? ?? true;
       _autoImmersive = j['autoImmersive'] as bool? ?? true;

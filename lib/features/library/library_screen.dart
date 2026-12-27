@@ -58,7 +58,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('书架', style: theme.textTheme.headlineMedium),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        Text('书架', style: theme.textTheme.headlineMedium),
+                        const SizedBox(width: 10),
+                        Text('v0.1.3',
+                            style: theme.textTheme.labelMedium
+                                ?.copyWith(color: scheme.primary)),
+                      ],
+                    ),
                     const SizedBox(height: 2),
                     Text(
                       docs.isEmpty
@@ -339,21 +349,24 @@ class _DocTile extends StatelessWidget {
                 Navigator.pop(ctx);
                 showDialog<void>(
                   context: context,
-                  builder: (_) => AlertDialog(
-                    title: Text(doc.title),
-                    content: Text(
-                      '页数：${doc.pageCount > 0 ? doc.pageCount : "未读取（打开一次后自动获取）"}\n'
-                      '大小：${_size(doc.fileSize)}\n'
-                      '进度：${(doc.progress * 100).round()}%\n'
-                      '批注：${repo.annotationsOf(doc.id).length} 条',
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(ctx),
-                        child: const Text('关闭'),
+                  builder: (dialogCtx) {
+                    final d = repo.doc(doc.id) ?? doc;
+                    return AlertDialog(
+                      title: Text(d.title),
+                      content: Text(
+                        '页数：${d.pageCount > 0 ? d.pageCount : "未读取（打开一次后自动获取）"}\n'
+                        '大小：${_size(d.fileSize)}\n'
+                        '进度：${(d.progress * 100).round()}%\n'
+                        '批注：${repo.annotationsOf(d.id).length} 条',
                       ),
-                    ],
-                  ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(dialogCtx),
+                          child: const Text('关闭'),
+                        ),
+                      ],
+                    );
+                  },
                 );
               },
             ),
