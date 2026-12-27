@@ -64,7 +64,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       children: [
                         Text('书架', style: theme.textTheme.headlineMedium),
                         const SizedBox(width: 10),
-                        Text('v0.1.3',
+                        Text('v0.1.4',
                             style: theme.textTheme.labelMedium
                                 ?.copyWith(color: scheme.primary)),
                       ],

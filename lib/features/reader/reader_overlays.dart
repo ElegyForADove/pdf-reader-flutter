@@ -86,6 +86,7 @@ class BottomBar extends StatelessWidget {
     required this.onCopy,
     required this.onSearch,
     required this.onOutline,
+    required this.onMore,
   });
 
   final int currentPage;
@@ -98,6 +99,7 @@ class BottomBar extends StatelessWidget {
   final VoidCallback onCopy;
   final VoidCallback onSearch;
   final VoidCallback onOutline;
+  final VoidCallback onMore;
 
   @override
   Widget build(BuildContext context) {
@@ -109,9 +111,9 @@ class BottomBar extends StatelessWidget {
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+          padding: const EdgeInsets.fromLTRB(6, 8, 6, 8),
           child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               _Tool(
                 icon: Icons.list_rounded,
@@ -123,34 +125,39 @@ class BottomBar extends StatelessWidget {
                 label: '搜索',
                 onTap: onSearch,
               ),
-              // 缩放胶囊
+              // 缩放胶囊：固定宽度，避免 100% / 102% 位数变化导致溢出
               Container(
+                width: 118,
                 decoration: BoxDecoration(
                   color: scheme.surfaceContainerHighest,
                   borderRadius: BorderRadius.circular(M3Shape.full),
                 ),
                 padding: const EdgeInsets.symmetric(horizontal: 2),
                 child: Row(
-                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     IconButton(
                       onPressed: zoom > 1.01 ? onZoomOut : null,
                       icon: const Icon(Icons.remove_rounded, size: 18),
                       visualDensity: VisualDensity.compact,
                       constraints: const BoxConstraints.tightFor(
-                          width: 32, height: 32),
+                          width: 34, height: 34),
                     ),
-                    Text(
-                      '${(zoom * 100).round()}%',
-                      style: theme.textTheme.labelMedium
-                          ?.copyWith(color: scheme.onSurface),
+                    Expanded(
+                      child: Text(
+                        '${(zoom * 100).round()}%',
+                        textAlign: TextAlign.center,
+                        overflow: TextOverflow.clip,
+                        style: theme.textTheme.labelMedium
+                            ?.copyWith(color: scheme.onSurface),
+                      ),
                     ),
                     IconButton(
                       onPressed: zoom < 4.99 ? onZoomIn : null,
                       icon: const Icon(Icons.add_rounded, size: 18),
                       visualDensity: VisualDensity.compact,
                       constraints: const BoxConstraints.tightFor(
-                          width: 32, height: 32),
+                          width: 34, height: 34),
                     ),
                   ],
                 ),
@@ -161,14 +168,9 @@ class BottomBar extends StatelessWidget {
                 onTap: onHighlight,
               ),
               _Tool(
-                icon: Icons.content_copy_rounded,
-                label: '复制',
-                onTap: onCopy,
-              ),
-              _Tool(
-                icon: Icons.sticky_note_2_outlined,
-                label: '便签',
-                onTap: onNote,
+                icon: Icons.more_horiz_rounded,
+                label: '更多',
+                onTap: onMore,
               ),
             ],
           ),

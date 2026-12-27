@@ -80,8 +80,26 @@ class _ReaderScreenState extends State<ReaderScreen>
     }
   }
 
+  Future<void> _saveProgressNow() async {
+    if (_pageCount <= 0) return;
+    // 优先取引擎当前真实页码（1-based）
+    final enginePage = _engine.controller.pageNumber - 1;
+    final p = (enginePage >= 0 ? enginePage : _currentPage).clamp(0, _pageCount - 1).toInt();
+    await widget.repo.updateProgress(
+      widget.doc.id,
+      page: p,
+      pageCount: _pageCount,
+    );
+  }
+
+  Future<void> _exitReader() async {
+    await _saveProgressNow();
+    if (mounted) Navigator.of(context).pop();
+  }
+
   @override
   void dispose() {
+    _saveProgressNow();
     WidgetsBinding.instance.removeObserver(this);
     _immersiveTimer?.cancel();
     _progressTimer?.cancel();
@@ -120,11 +138,7 @@ class _ReaderScreenState extends State<ReaderScreen>
       _engine.goToPage(last);
       _currentPage = last;
     }
-    widget.repo.updateProgress(
-      widget.doc.id,
-      page: _currentPage,
-      pageCount: _pageCount,
-    );
+    widget.repo.updatePageCount(widget.doc.id, _pageCount);
     if (mounted) setState(() {});
   }
 
@@ -382,7 +396,7 @@ class _ReaderScreenState extends State<ReaderScreen>
                 title: widget.doc.title,
                 subtitle:
                     '第 ${_currentPage + 1} / ${_pageCount.clamp(1, 9999)} 页',
-                onBack: () => Navigator.pop(context),
+                onBack: _exitReader,
                 onMenu: _showMenu,
               ),
             ),
@@ -418,6 +432,7 @@ class _ReaderScreenState extends State<ReaderScreen>
                   _scheduleImmersive();
                 },
                 onOutline: _showOutline,
+                onMore: _showMoreTools,
               ),
             ),
 
@@ -474,6 +489,71 @@ class _ReaderScreenState extends State<ReaderScreen>
           widget.repo.removeAnnotation(a.docId, a.id);
           Navigator.pop(ctx);
         },
+      ),
+    );
+  }
+
+  void _goToPageClamped(int pageIndex) {
+    if (_pageCount <= 0) return;
+    final p = pageIndex.clamp(0, _pageCount - 1).toInt();
+    setState(() => _currentPage = p);
+    _engine.goToPage(p);
+    _saveProgressNow();
+  }
+
+  void _showMoreTools() {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.skip_previous_rounded),
+              title: const Text('上一页'),
+              enabled: _currentPage > 0,
+              onTap: () {
+                Navigator.pop(ctx);
+                _goToPageClamped(_currentPage - 1);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.skip_next_rounded),
+              title: const Text('下一页'),
+              enabled: _currentPage < _pageCount - 1,
+              onTap: () {
+                Navigator.pop(ctx);
+                _goToPageClamped(_currentPage + 1);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.last_page_rounded),
+              title: const Text('跳到最后一页'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _goToPageClamped(_pageCount - 1);
+              },
+            ),
+            const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Icons.content_copy_rounded),
+              title: const Text('复制选中的文字'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _copySelection();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.sticky_note_2_outlined),
+              title: const Text('添加便签'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _addNote();
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
       ),
     );
   }

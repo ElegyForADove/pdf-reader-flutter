@@ -71,6 +71,15 @@ class AppRepository extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 仅回填总页数，不改动 lastPage / lastOpenedAt
+  Future<void> updatePageCount(String docId, int pageCount) async {
+    final d = _docs[docId];
+    if (d == null || pageCount <= 0 || d.pageCount == pageCount) return;
+    _docs[docId] = d.copyWith(pageCount: pageCount);
+    await _writeJson('docs.json', _docs.values.map((e) => e.toJson()).toList());
+    notifyListeners();
+  }
+
   Future<void> updateProgress(
     String docId, {
     int? page,
