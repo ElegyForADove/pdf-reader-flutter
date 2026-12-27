@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 自适应图标前景：108×108 画布，文档图案收在中心半径约 33dp 的安全圆内 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 文档主体 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M37,33 L59,33 L71,45 L71,75 L37,75 Z" />
+    <!-- 折角 -->
+    <path
+        android:fillColor="#A3BBFF"
+        android:pathData="M59,33 L59,45 L71,45 Z" />
+    <!-- 文本横线 -->
+    <path
+        android:strokeColor="#4C6FFF"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:pathData="M44,52 L64,52 M44,58 L64,58 M44,64 L56,64" />
+</vector>

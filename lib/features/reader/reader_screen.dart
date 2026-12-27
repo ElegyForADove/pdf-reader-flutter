@@ -1,6 +1,6 @@
 // 阅读器
 //
-// 交互：横向滑动翻页 / 纵向滚动 / 双指缩放 / 长按选词
+// 交互：横向滑动翻页 / 纵向滚动 / 双指缩放 / 长按选词 / 单击页面切换沉浸
 // 界面：Material 3 Expressive，零投影，层次靠 surface 容器色阶
 //
 // 引擎 API 依据 syncfusion_flutter_pdfviewer 36.1.30 源码核实。
@@ -18,6 +18,7 @@ import '../../core/data/repository.dart';
 import '../../core/theme/m3_colors.dart';
 import '../../core/theme/m3_tokens.dart';
 import 'pdf_engine.dart';
+import 'reader_layout_policy.dart';
 import 'reader_overlays.dart';
 
 class ReaderScreen extends StatefulWidget {
@@ -34,19 +35,24 @@ class _ReaderScreenState extends State<ReaderScreen>
     with WidgetsBindingObserver {
   final PdfEngine _engine = PdfEngine();
 
-  late ReaderLayout _layoutMode = widget.repo.layout;
+  ReaderLayout _layoutMode = ReaderLayout.scroll;
   bool _loading = true;
   bool _immersive = false;
   bool _toolbarVisible = true;
   bool _appInForeground = true;
   int _currentPage = 0;
   int _pageCount = 0;
-  double _zoom = 1.0;
+  final ValueNotifier<double> _zoomListenable = ValueNotifier<double>(1.0);
   String? _selectedText;
 
   Timer? _immersiveTimer;
   Timer? _progressTimer;
+  Timer? _progressDebounce;
   String? _error;
+
+  // 进度写盘合并：排队期间的最新页码，防抖结束后一次落盘
+  int? _pendingSavePage;
+  Future<void>? _activeSave;
 
   // 搜索
   bool _searching = false;
@@ -59,6 +65,14 @@ class _ReaderScreenState extends State<ReaderScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // 先用导入时拿到的页数定初始阅读模式，避免大书先用连续模式挂载全部页面再切
+    final initialCount = widget.doc.pageCount;
+    _layoutMode = resolveReaderLayout(
+      global: widget.repo.layout,
+      pageCount: initialCount,
+      docOverride: widget.repo.layoutForDoc(widget.doc.id),
+    );
+    _currentPage = widget.doc.lastPage.clamp(0, initialCount > 0 ? initialCount - 1 : 0);
     _load();
   }
 
@@ -73,6 +87,8 @@ class _ReaderScreenState extends State<ReaderScreen>
       setState(() => _appInForeground = foreground);
       if (!foreground) {
         _progressTimer?.cancel();
+        _progressDebounce?.cancel();
+        _flushProgress();
         _engine.clearSearch();
       } else {
         _startProgressTimer();
@@ -81,15 +97,58 @@ class _ReaderScreenState extends State<ReaderScreen>
   }
 
   Future<void> _saveProgressNow() async {
+    _progressDebounce?.cancel();
+    _pendingSavePage = null;
     if (_pageCount <= 0) return;
-    // 优先取引擎当前真实页码（1-based）
     final enginePage = _engine.controller.pageNumber - 1;
-    final p = (enginePage >= 0 ? enginePage : _currentPage).clamp(0, _pageCount - 1).toInt();
+    final p = (enginePage >= 0 ? enginePage : _currentPage)
+        .clamp(0, _pageCount - 1)
+        .toInt();
+    _currentPage = p;
     await widget.repo.updateProgress(
       widget.doc.id,
       page: p,
       pageCount: _pageCount,
+      notify: false,
     );
+  }
+
+  /// 合并连续的翻页进度写入，且保证同一时刻只有一次落盘。
+  Future<void> _flushProgress() async {
+    final page = _pendingSavePage;
+    _pendingSavePage = null;
+    if (page == null || _pageCount <= 0) return;
+    while (_activeSave != null) {
+      await _activeSave;
+    }
+    final fut = widget.repo.updateProgress(
+      widget.doc.id,
+      page: page,
+      pageCount: _pageCount,
+      notify: false,
+    );
+    _activeSave = fut;
+    try {
+      await fut;
+    } finally {
+      if (identical(_activeSave, fut)) _activeSave = null;
+    }
+  }
+
+  void _scheduleProgressSave(int page) {
+    _pendingSavePage = page;
+    _progressDebounce?.cancel();
+    _progressDebounce = Timer(const Duration(milliseconds: 600), () {
+      _flushProgress();
+    });
+  }
+
+  void _recordPage(int pageIndex) {
+    if (_pageCount <= 0) return;
+    final p = pageIndex.clamp(0, _pageCount - 1).toInt();
+    if (p == _currentPage) return;
+    setState(() => _currentPage = p);
+    _scheduleProgressSave(p);
   }
 
   Future<void> _exitReader() async {
@@ -99,17 +158,23 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   @override
   void dispose() {
-    _saveProgressNow();
+    _progressTimer?.cancel();
+    _progressDebounce?.cancel();
+    _flushProgress();
     WidgetsBinding.instance.removeObserver(this);
     _immersiveTimer?.cancel();
-    _progressTimer?.cancel();
     _searchCtrl.dispose();
+    _zoomListenable.dispose();
     _engine.dispose();
+    _restoreSystemUi();
     super.dispose();
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final bytes = await _readBytes();
       if (bytes.isEmpty) throw const FileSystemException('文件内容为空');
@@ -133,13 +198,23 @@ class _ReaderScreenState extends State<ReaderScreen>
     _pageCount = details.document.pages.count;
     _engine.notifyDocumentLoaded(_pageCount);
 
+    final nextLayout = resolveReaderLayout(
+      global: widget.repo.layout,
+      pageCount: _pageCount,
+      docOverride: widget.repo.layoutForDoc(widget.doc.id),
+    );
+
     final last = widget.doc.lastPage;
-    if (last > 0 && last < _pageCount) {
+    if (mounted) {
+      setState(() {
+        _layoutMode = nextLayout;
+        if (last >= 0 && last < _pageCount) _currentPage = last;
+      });
+    }
+    if (last > 0 && last < _pageCount && last != _engine.currentPage) {
       _engine.goToPage(last);
-      _currentPage = last;
     }
     widget.repo.updatePageCount(widget.doc.id, _pageCount);
-    if (mounted) setState(() {});
   }
 
   Future<Uint8List> _readBytes() async {
@@ -154,45 +229,76 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   void _startProgressTimer() {
     _progressTimer?.cancel();
-    _progressTimer = Timer.periodic(const Duration(milliseconds: 800), (_) {
+    _progressTimer = Timer.periodic(const Duration(seconds: 2), (_) {
       if (!mounted || !_engine.isLoaded) return;
       final p = _engine.currentPage;
-      if (p != _currentPage) {
-        setState(() => _currentPage = p);
-        widget.repo.updateProgress(
-          widget.doc.id,
-          page: p,
-          pageCount: _pageCount > 0 ? _pageCount : null,
-        );
-      }
+      if (p != _currentPage) _recordPage(p);
     });
   }
 
+  // ---------- 沉浸模式 ----------
+
+  void _applySystemUiForImmersive(bool immersive) {
+    if (immersive) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    } else {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    }
+  }
+
+  void _restoreSystemUi() {
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  }
+
+  /// 单击页面：上下功能区缩回 / 弹出
   void _toggleImmersive() {
+    _immersiveTimer?.cancel();
+    final next = !_immersive;
     setState(() {
-      _immersive = !_immersive;
-      _toolbarVisible = !_immersive;
+      _immersive = next;
+      _toolbarVisible = !next;
+      if (next) _searching = false;
     });
+    _applySystemUiForImmersive(next);
     _scheduleImmersive();
   }
 
+  void _showToolbars() {
+    if (_toolbarVisible && !_immersive) return;
+    _immersiveTimer?.cancel();
+    setState(() {
+      _immersive = false;
+      _toolbarVisible = true;
+    });
+    _applySystemUiForImmersive(false);
+    _scheduleImmersive();
+  }
+
+  /// 自动隐藏定时器：仅在工具栏可见且用户开启「自动隐藏工具栏」时计时。
   void _scheduleImmersive() {
     _immersiveTimer?.cancel();
-    if (!widget.repo.autoImmersive || _immersive) return;
+    if (!widget.repo.autoImmersive || _immersive || !_toolbarVisible) return;
     _immersiveTimer = Timer(const Duration(seconds: 8), () {
-      if (mounted && !_immersive) {
+      if (mounted && !_immersive && _toolbarVisible) {
         setState(() {
           _immersive = true;
           _toolbarVisible = false;
         });
+        _applySystemUiForImmersive(true);
       }
     });
   }
 
+  void _onPopInvokedWithResult(bool didPop, Object? result) {
+    if (didPop) {
+      _saveProgressNow();
+      return;
+    }
+    // 沉浸模式下按返回：先唤出工具栏，而不是直接退出阅读器
+    if (_immersive || !_toolbarVisible) _showToolbars();
+  }
+
   // ---------- 搜索 ----------
-  //
-  // PdfViewerController.searchText(String) 返回 PdfTextSearchResult，
-  // 通过 addListener 监听结果更新。
 
   void _doSearch(String q) {
     if (q.trim().isEmpty) {
@@ -223,15 +329,17 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   void _stepHit(int delta) {
     if (_hitTotal <= 0) return;
-    if (delta > 0) _engine.nextHit();
-    else _engine.previousHit();
+    if (delta > 0) {
+      _engine.nextHit();
+    } else {
+      _engine.previousHit();
+    }
   }
 
   // ---------- 批注 ----------
-  //
-  // 用引擎原生的 HighlightAnnotation —— 直接写进 PDF 文档对象。
 
   Future<void> _addHighlight() async {
+    _showToolbars();
     final color = await showModalBottomSheet<Color>(
       context: context,
       builder: (ctx) => ColorPickerSheet(
@@ -311,24 +419,28 @@ class _ReaderScreenState extends State<ReaderScreen>
     final scheme = theme.colorScheme;
     final notes = widget.repo.annotationsOnPage(widget.doc.id, _currentPage);
 
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: theme.brightness == Brightness.light
-          ? SystemUiOverlayStyle.dark.copyWith(
-              statusBarColor: Colors.transparent,
-              systemNavigationBarColor: scheme.surface,
-            )
-          : SystemUiOverlayStyle.light.copyWith(
-              statusBarColor: Colors.transparent,
-              systemNavigationBarColor: scheme.surface,
-            ),
-      child: Scaffold(
-        backgroundColor: scheme.surface,
-        body: Stack(
-          children: [
-            // ---- 页面区 ----
-            Positioned.fill(
-              child: GestureDetector(
-                onTap: _toggleImmersive,
+    return PopScope(
+      canPop: !_immersive && _toolbarVisible,
+      onPopInvokedWithResult: _onPopInvokedWithResult,
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: theme.brightness == Brightness.light
+            ? SystemUiOverlayStyle.dark.copyWith(
+                statusBarColor: Colors.transparent,
+                systemNavigationBarColor:
+                    _immersive ? Colors.transparent : scheme.surface,
+              )
+            : SystemUiOverlayStyle.light.copyWith(
+                statusBarColor: Colors.transparent,
+                systemNavigationBarColor:
+                    _immersive ? Colors.transparent : scheme.surface,
+              ),
+        child: Scaffold(
+          backgroundColor: scheme.surface,
+          body: Stack(
+            children: [
+              // ---- 页面区 ----
+              // 单击切换沉浸由引擎原生 onTap 回调驱动（外层 GestureDetector 抢不过内部手势）
+              Positioned.fill(
                 child: !_appInForeground
                     ? const SizedBox.shrink()
                     : _error != null
@@ -343,33 +455,37 @@ class _ReaderScreenState extends State<ReaderScreen>
                                 onDocumentLoadFailed: (d) {
                                   if (!mounted) return;
                                   setState(() {
-                                    _error = 'PDF 加载失败：${d.error} ${d.description}';
+                                    _error =
+                                        'PDF 加载失败：${d.error} ${d.description}';
                                   });
+                                },
+                                onTap: (sf.PdfGestureDetails details) {
+                                  if (_searching || _selectedText != null) {
+                                    return;
+                                  }
+                                  _toggleImmersive();
                                 },
                                 onPageChanged: (d) {
                                   if (!mounted) return;
-                                  setState(
-                                      () => _currentPage = d.newPageNumber - 1);
-                                  widget.repo.updateProgress(
-                                    widget.doc.id,
-                                    page: d.newPageNumber - 1,
-                                    pageCount: _pageCount > 0
-                                        ? _pageCount
-                                        : null,
-                                  );
+                                  _recordPage(d.newPageNumber - 1);
                                 },
                                 onTextSelectionChanged: (d) {
                                   if (!mounted) return;
-                                  setState(() => _selectedText = d.selectedText);
+                                  final t = d.selectedText;
+                                  if (t != _selectedText) {
+                                    setState(() => _selectedText = t);
+                                  }
                                 },
                                 onZoomLevelChanged: (d) {
-                                  if (!mounted) return;
-                                  setState(() => _zoom = d.newZoomLevel);
+                                  // 缩放过程中只刷新底栏百分比，不触发整页重建
+                                  _zoomListenable.value = d.newZoomLevel;
                                 },
-                                scrollDirection:
-                                    _layoutMode == ReaderLayout.scroll
-                                        ? sf.PdfScrollDirection.vertical
-                                        : sf.PdfScrollDirection.horizontal,
+                                initialPageNumber: widget.doc.lastPage > 0
+                                    ? widget.doc.lastPage + 1
+                                    : 1,
+                                scrollDirection: _layoutMode == ReaderLayout.scroll
+                                    ? sf.PdfScrollDirection.vertical
+                                    : sf.PdfScrollDirection.horizontal,
                                 pageLayoutMode:
                                     _layoutMode == ReaderLayout.pager
                                         ? sf.PdfPageLayoutMode.single
@@ -383,97 +499,109 @@ class _ReaderScreenState extends State<ReaderScreen>
                                 enableTextSelection: true,
                               ),
               ),
-            ),
 
-            // ---- 顶栏 ----
-            AnimatedPositioned(
-              duration: const Duration(milliseconds: 250),
-              curve: M3Motion.effectsDefault,
-              top: _toolbarVisible ? 0 : -120,
-              left: 0,
-              right: 0,
-              child: TopBar(
-                title: widget.doc.title,
-                subtitle:
-                    '第 ${_currentPage + 1} / ${_pageCount.clamp(1, 9999)} 页',
-                onBack: _exitReader,
-                onMenu: _showMenu,
-              ),
-            ),
-
-            // ---- 底栏 ----
-            AnimatedPositioned(
-              duration: const Duration(milliseconds: 250),
-              curve: M3Motion.effectsDefault,
-              bottom: _toolbarVisible ? 0 : -120,
-              left: 0,
-              right: 0,
-              child: BottomBar(
-                currentPage: _currentPage,
-                pageCount: _pageCount,
-                zoom: _zoom,
-                onZoomIn: () {
-                  final next =
-                      (_engine.controller.zoomLevel * 1.25).clamp(1.0, 5.0).toDouble();
-                  _engine.controller.zoomLevel = next;
-                  setState(() => _zoom = next);
-                },
-                onZoomOut: () {
-                  final next =
-                      (_engine.controller.zoomLevel / 1.25).clamp(1.0, 5.0).toDouble();
-                  _engine.controller.zoomLevel = next;
-                  setState(() => _zoom = next);
-                },
-                onHighlight: _addHighlight,
-                onNote: _addNote,
-                onCopy: _copySelection,
-                onSearch: () {
-                  setState(() => _searching = true);
-                  _scheduleImmersive();
-                },
-                onOutline: _showOutline,
-                onMore: _showMoreTools,
-              ),
-            ),
-
-            // ---- 搜索面板 ----
-            if (_searching)
-              Positioned(
-                top: MediaQuery.of(context).padding.top + 56,
+              // ---- 顶栏 ----
+              AnimatedPositioned(
+                duration: const Duration(milliseconds: 250),
+                curve: M3Motion.effectsDefault,
+                top: _toolbarVisible ? 0 : -120,
                 left: 0,
                 right: 0,
-                child: SearchPanel(
-                  controller: _searchCtrl,
-                  hitIndex: _hitIndex,
-                  hitTotal: _hitTotal,
-                  completed: _searchCompleted,
-                  onQuery: _doSearch,
-                  onClose: () {
-                    setState(() {
-                      _searching = false;
-                      _hitIndex = 0;
-                      _hitTotal = 0;
-                      _searchCompleted = false;
-                      _searchCtrl.clear();
-                    });
-                    _engine.clearSearch();
-                  },
-                  onPrev: () => _stepHit(-1),
-                  onNext: () => _stepHit(1),
+                child: IgnorePointer(
+                  ignoring: !_toolbarVisible,
+                  child: TopBar(
+                    title: widget.doc.title,
+                    subtitle:
+                        '第 ${_currentPage + 1} / ${_pageCount > 0 ? _pageCount : '-'} 页'
+                        '${_layoutMode == ReaderLayout.pager ? ' · 单页' : ''}',
+                    onBack: _exitReader,
+                    onMenu: _showMenu,
+                  ),
                 ),
               ),
 
-            // ---- 批注浮标 ----
-            if (notes.isNotEmpty)
-              Positioned(
-                right: 16,
-                bottom: _toolbarVisible ? 96 : 24,
-                child: AnnotationBubble(
-                  count: notes.length,
-                  onTap: () => _showAnnotations(notes),
+              // ---- 底栏 ----
+              AnimatedPositioned(
+                duration: const Duration(milliseconds: 250),
+                curve: M3Motion.effectsDefault,
+                bottom: _toolbarVisible ? 0 : -120,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(
+                  ignoring: !_toolbarVisible,
+                  child: BottomBar(
+                    currentPage: _currentPage,
+                    pageCount: _pageCount,
+                    zoomListenable: _zoomListenable,
+                    onZoomIn: () {
+                      final next =
+                          (_engine.controller.zoomLevel * 1.25).clamp(1.0, 5.0).toDouble();
+                      _engine.controller.zoomLevel = next;
+                      _zoomListenable.value = next;
+                    },
+                    onZoomOut: () {
+                      final next =
+                          (_engine.controller.zoomLevel / 1.25).clamp(1.0, 5.0).toDouble();
+                      _engine.controller.zoomLevel = next;
+                      _zoomListenable.value = next;
+                    },
+                    onHighlight: _addHighlight,
+                    onNote: _addNote,
+                    onCopy: _copySelection,
+                    onSearch: () {
+                      _immersiveTimer?.cancel();
+                      setState(() {
+                        _toolbarVisible = true;
+                        _immersive = false;
+                        _searching = true;
+                      });
+                      _applySystemUiForImmersive(false);
+                    },
+                    onOutline: _showOutline,
+                    onMore: _showMoreTools,
+                  ),
                 ),
               ),
-          ],
+
+              // ---- 搜索面板 ----
+              if (_searching)
+                Positioned(
+                  top: MediaQuery.of(context).padding.top + 56,
+                  left: 0,
+                  right: 0,
+                  child: SearchPanel(
+                    controller: _searchCtrl,
+                    hitIndex: _hitIndex,
+                    hitTotal: _hitTotal,
+                    completed: _searchCompleted,
+                    onQuery: _doSearch,
+                    onClose: () {
+                      setState(() {
+                        _searching = false;
+                        _hitIndex = 0;
+                        _hitTotal = 0;
+                        _searchCompleted = false;
+                        _searchCtrl.clear();
+                      });
+                      _engine.clearSearch();
+                    },
+                    onPrev: () => _stepHit(-1),
+                    onNext: () => _stepHit(1),
+                  ),
+                ),
+
+              // ---- 批注浮标 ----
+              if (notes.isNotEmpty)
+                Positioned(
+                  right: 16,
+                  bottom: _toolbarVisible ? 96 : 24,
+                  child: AnnotationBubble(
+                    count: notes.length,
+                    onTap: () => _showAnnotations(notes),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -496,63 +624,131 @@ class _ReaderScreenState extends State<ReaderScreen>
   void _goToPageClamped(int pageIndex) {
     if (_pageCount <= 0) return;
     final p = pageIndex.clamp(0, _pageCount - 1).toInt();
-    setState(() => _currentPage = p);
     _engine.goToPage(p);
-    _saveProgressNow();
+    if (p != _currentPage) {
+      setState(() => _currentPage = p);
+    }
+    _scheduleProgressSave(p);
+  }
+
+  Future<void> _promptJumpToPage() async {
+    if (_pageCount <= 0) return;
+    final ctrl = TextEditingController(text: '${_currentPage + 1}');
+    final input = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('跳转到页（1–$_pageCount）'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          onSubmitted: (v) => Navigator.pop(ctx, v),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text),
+            child: const Text('跳转'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (input == null) return;
+    final page = int.tryParse(input);
+    if (page == null) return;
+    _goToPageClamped(page - 1);
   }
 
   void _showMoreTools() {
+    final isPager = _layoutMode == ReaderLayout.pager;
     showModalBottomSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.skip_previous_rounded),
-              title: const Text('上一页'),
-              enabled: _currentPage > 0,
-              onTap: () {
-                Navigator.pop(ctx);
-                _goToPageClamped(_currentPage - 1);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.skip_next_rounded),
-              title: const Text('下一页'),
-              enabled: _currentPage < _pageCount - 1,
-              onTap: () {
-                Navigator.pop(ctx);
-                _goToPageClamped(_currentPage + 1);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.last_page_rounded),
-              title: const Text('跳到最后一页'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _goToPageClamped(_pageCount - 1);
-              },
-            ),
-            const Divider(height: 1),
-            ListTile(
-              leading: const Icon(Icons.content_copy_rounded),
-              title: const Text('复制选中的文字'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _copySelection();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.sticky_note_2_outlined),
-              title: const Text('添加便签'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _addNote();
-              },
-            ),
-            const SizedBox(height: 8),
-          ],
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.format_list_numbered_rounded),
+                title: const Text('跳转到指定页'),
+                subtitle: Text('共 $_pageCount 页'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _promptJumpToPage();
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.skip_previous_rounded),
+                title: const Text('上一页'),
+                enabled: _currentPage > 0,
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _goToPageClamped(_currentPage - 1);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.skip_next_rounded),
+                title: const Text('下一页'),
+                enabled: _currentPage < _pageCount - 1,
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _goToPageClamped(_currentPage + 1);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.last_page_rounded),
+                title: const Text('跳到最后一页'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _goToPageClamped(_pageCount - 1);
+                },
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: Icon(isPager
+                    ? Icons.view_agenda_outlined
+                    : Icons.swap_horiz_rounded),
+                title: Text(isPager ? '切换为纵向连续滚动' : '切换为单页翻页（更流畅）'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _switchLayout(isPager
+                      ? ReaderLayout.scroll
+                      : ReaderLayout.pager);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.fullscreen_rounded),
+                title: const Text('进入沉浸模式（点一下页面恢复工具栏）'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  if (!_immersive) _toggleImmersive();
+                },
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.content_copy_rounded),
+                title: const Text('复制选中的文字'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _copySelection();
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.sticky_note_2_outlined),
+                title: const Text('添加便签'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _addNote();
+                },
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
         ),
       ),
     );
@@ -565,97 +761,137 @@ class _ReaderScreenState extends State<ReaderScreen>
     );
   }
 
+  /// 原地切换阅读模式：只改 pageLayoutMode，不重新打开 PDF 文件。
   Future<void> _switchLayout(ReaderLayout mode) async {
-    await widget.repo.setLayout(mode);
+    if (mode == _layoutMode) return;
+    await _saveProgressNow();
+    await widget.repo.setLayoutForDoc(widget.doc.id, mode);
     if (!mounted) return;
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(
-        builder: (_) => ReaderScreen(repo: widget.repo, doc: widget.doc),
-      ),
-    );
+    setState(() {
+      _layoutMode = mode;
+      _zoomListenable.value = 1.0;
+    });
+    // 等引擎应用新布局后重置缩放并对齐当前页，避免翻页偏移
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _engine.isLoaded) {
+        _engine.controller.zoomLevel = 1.0;
+        _engine.goToPage(_currentPage);
+      }
+    });
   }
 
   void _showMenu() {
+    final isPager = _layoutMode == ReaderLayout.pager;
     showModalBottomSheet<void>(
       context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.view_agenda_outlined),
-              title: const Text('阅读模式：纵向连续滚动'),
-              selected: _layoutMode == ReaderLayout.scroll,
-              trailing: _layoutMode == ReaderLayout.scroll
-                  ? const Icon(Icons.check_rounded)
-                  : null,
-              onTap: () {
-                Navigator.pop(ctx);
-                _switchLayout(ReaderLayout.scroll);
-              },
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => SafeArea(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.view_agenda_outlined),
+                  title: const Text('阅读模式：纵向连续滚动'),
+                  subtitle: Text(_pageCount >= kContinuousPageThreshold
+                      ? '当前文档 $_pageCount 页，单页模式更省内存、更流畅'
+                      : '连续向下滚动翻页'),
+                  selected: !isPager,
+                  trailing: !isPager
+                      ? const Icon(Icons.check_rounded)
+                      : null,
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _switchLayout(ReaderLayout.scroll);
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.swap_horiz_rounded),
+                  title: const Text('阅读模式：单页横向翻页'),
+                  subtitle: const Text('一次只加载相邻几页，适合大文档'),
+                  selected: isPager,
+                  trailing: isPager
+                      ? const Icon(Icons.check_rounded)
+                      : null,
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _switchLayout(ReaderLayout.pager);
+                  },
+                ),
+                if (widget.repo.layoutForDoc(widget.doc.id) != null)
+                  ListTile(
+                    leading: const Icon(Icons.restart_alt_rounded),
+                    title: const Text('恢复全局默认阅读模式'),
+                    onTap: () async {
+                      Navigator.pop(ctx);
+                      await widget.repo.setLayoutForDoc(widget.doc.id, null);
+                      if (!mounted) return;
+                      final next = resolveReaderLayout(
+                        global: widget.repo.layout,
+                        pageCount: _pageCount,
+                      );
+                      _switchLayout(next);
+                    },
+                  ),
+                ListTile(
+                  leading: const Icon(Icons.settings_outlined),
+                  title: const Text('把当前模式设为所有书默认'),
+                  onTap: () {
+                    widget.repo.setLayout(_layoutMode);
+                    Navigator.pop(ctx);
+                  },
+                ),
+                const Divider(height: 16),
+                RadioGroup<AppThemeMode>(
+                  groupValue: widget.repo.themeMode,
+                  onChanged: (v) {
+                    if (v != null) widget.repo.setThemeMode(v);
+                    setSheetState(() {});
+                  },
+                  child: Column(
+                    children: const [
+                      RadioListTile<AppThemeMode>(
+                        value: AppThemeMode.system,
+                        title: Text('跟随系统'),
+                      ),
+                      RadioListTile<AppThemeMode>(
+                        value: AppThemeMode.light,
+                        title: Text('浅色'),
+                      ),
+                      RadioListTile<AppThemeMode>(
+                        value: AppThemeMode.dark,
+                        title: Text('深色'),
+                      ),
+                      RadioListTile<AppThemeMode>(
+                        value: AppThemeMode.sepia,
+                        title: Text('护眼'),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 24),
+                SwitchListTile(
+                  value: widget.repo.keepScreenOn,
+                  onChanged: (v) {
+                    widget.repo.setKeepScreenOn(v);
+                    setSheetState(() {});
+                  },
+                  title: const Text('阅读时保持屏幕常亮'),
+                ),
+                SwitchListTile(
+                  value: widget.repo.autoImmersive,
+                  onChanged: (v) {
+                    widget.repo.setAutoImmersive(v);
+                    setSheetState(() {});
+                    _scheduleImmersive();
+                  },
+                  title: const Text('8 秒无操作自动隐藏工具栏'),
+                  subtitle: const Text('开启后点一下页面也会立即进入沉浸'),
+                ),
+                const SizedBox(height: 8),
+              ],
             ),
-            ListTile(
-              leading: const Icon(Icons.swap_horiz_rounded),
-              title: const Text('阅读模式：单页横向翻页'),
-              selected: _layoutMode == ReaderLayout.pager,
-              trailing: _layoutMode == ReaderLayout.pager
-                  ? const Icon(Icons.check_rounded)
-                  : null,
-              onTap: () {
-                Navigator.pop(ctx);
-                _switchLayout(ReaderLayout.pager);
-              },
-            ),
-            const Divider(height: 16),
-            RadioListTile<AppThemeMode>(
-              value: AppThemeMode.system,
-              groupValue: widget.repo.themeMode,
-              onChanged: (v) {
-                if (v != null) widget.repo.setThemeMode(v);
-                Navigator.pop(ctx);
-              },
-              title: const Text('跟随系统'),
-            ),
-            RadioListTile<AppThemeMode>(
-              value: AppThemeMode.light,
-              groupValue: widget.repo.themeMode,
-              onChanged: (v) {
-                if (v != null) widget.repo.setThemeMode(v);
-                Navigator.pop(ctx);
-              },
-              title: const Text('浅色'),
-            ),
-            RadioListTile<AppThemeMode>(
-              value: AppThemeMode.dark,
-              groupValue: widget.repo.themeMode,
-              onChanged: (v) {
-                if (v != null) widget.repo.setThemeMode(v);
-                Navigator.pop(ctx);
-              },
-              title: const Text('深色'),
-            ),
-            RadioListTile<AppThemeMode>(
-              value: AppThemeMode.sepia,
-              groupValue: widget.repo.themeMode,
-              onChanged: (v) {
-                if (v != null) widget.repo.setThemeMode(v);
-                Navigator.pop(ctx);
-              },
-              title: const Text('护眼'),
-            ),
-            const Divider(height: 24),
-            SwitchListTile(
-              value: widget.repo.keepScreenOn,
-              onChanged: (v) => widget.repo.setKeepScreenOn(v),
-              title: const Text('阅读时保持屏幕常亮'),
-            ),
-            SwitchListTile(
-              value: widget.repo.autoImmersive,
-              onChanged: (v) => widget.repo.setAutoImmersive(v),
-              title: const Text('自动隐藏工具栏'),
-            ),
-            const SizedBox(height: 8),
-          ],
+          ),
         ),
       ),
     );

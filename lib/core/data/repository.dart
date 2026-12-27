@@ -29,6 +29,9 @@ class AppRepository extends ChangeNotifier {
   double _pageSpacing = 16;
   bool _showPageNumber = true;
 
+  /// 按文档记忆的阅读模式覆盖（页数多时可单独切单页而不改全局偏好）
+  final Map<String, String> _layoutByDoc = {};
+
   AppThemeMode get themeMode => _themeMode;
   ReaderLayout get layout => _layout;
   bool get keepScreenOn => _keepScreenOn;
@@ -86,9 +89,16 @@ class AppRepository extends ChangeNotifier {
     int? pageCount,
     double? offset,
     double? zoom,
+    bool notify = true,
   }) async {
     final d = _docs[docId];
     if (d == null) return;
+    if (d.lastPage == page &&
+        (pageCount == null || d.pageCount == pageCount) &&
+        offset == null &&
+        zoom == null) {
+      return; // 页码未变，不写盘
+    }
     _docs[docId] = d.copyWith(
       lastPage: page,
       pageCount: pageCount,
@@ -97,7 +107,7 @@ class AppRepository extends ChangeNotifier {
       lastOpenedAt: DateTime.now(),
     );
     await _writeJson('docs.json', _docs.values.map((e) => e.toJson()).toList());
-    notifyListeners();
+    if (notify) notifyListeners();
   }
 
   Future<void> toggleFavorite(String docId) async {
@@ -192,6 +202,25 @@ class AppRepository extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 某文档的按书阅读模式覆盖（null 表示跟随全局默认）
+  ReaderLayout? layoutForDoc(String docId) {
+    final name = _layoutByDoc[docId];
+    if (name == null) return null;
+    for (final v in ReaderLayout.values) {
+      if (v.name == name) return v;
+    }
+    return null;
+  }
+
+  Future<void> setLayoutForDoc(String docId, ReaderLayout? layout) async {
+    if (layout == null) {
+      _layoutByDoc.remove(docId);
+    } else {
+      _layoutByDoc[docId] = layout.name;
+    }
+    await _writeJson('settings.json', _settingsJson());
+  }
+
   Map<String, dynamic> _settingsJson() => {
         'themeMode': _themeMode.name,
         'layout': _layout.name,
@@ -199,6 +228,7 @@ class AppRepository extends ChangeNotifier {
         'autoImmersive': _autoImmersive,
         'pageSpacing': _pageSpacing,
         'showPageNumber': _showPageNumber,
+        'layoutByDoc': _layoutByDoc,
       };
 
   void _loadSettings() {
@@ -218,6 +248,12 @@ class AppRepository extends ChangeNotifier {
       _autoImmersive = j['autoImmersive'] as bool? ?? true;
       _pageSpacing = (j['pageSpacing'] as num?)?.toDouble() ?? 16;
       _showPageNumber = j['showPageNumber'] as bool? ?? true;
+      final m = j['layoutByDoc'] as Map<String, dynamic>?;
+      if (m != null) {
+        _layoutByDoc
+          ..clear()
+          ..addAll(m.map((k, v) => MapEntry(k, v.toString())));
+      }
     } catch (_) {
       // 设置损坏时用默认值，不阻断启动
     }
@@ -263,12 +299,22 @@ class AppRepository extends ChangeNotifier {
     );
   }
 
-  Future<void> _writeJson(String name, Object data) async {
+  Future<void> _writeTail = Future<void>.value();
+
+  /// 串行写入队列：避免并发的 _writeJson 同时写同一个 .tmp 文件互相踩踏
+  Future<void> _writeJson(String name, Object data) {
+    final snapshot = jsonEncode(data);
+    final next = _writeTail.then((_) => _writeJsonNow(name, snapshot));
+    _writeTail = next.catchError((Object _) {});
+    return next;
+  }
+
+  Future<void> _writeJsonNow(String name, String json) async {
     try {
       final f = File('${_dir.path}/$name');
       // 先写临时文件再改名，避免写一半崩溃导致文件损坏
       final tmp = File('${_dir.path}/$name.tmp');
-      await tmp.writeAsString(jsonEncode(data), flush: true);
+      await tmp.writeAsString(json, flush: true);
       if (f.existsSync()) f.deleteSync();
       await tmp.rename(f.path);
     } catch (e) {

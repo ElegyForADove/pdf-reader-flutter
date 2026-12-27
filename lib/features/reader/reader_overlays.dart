@@ -78,7 +78,7 @@ class BottomBar extends StatelessWidget {
   const BottomBar({
     required this.currentPage,
     required this.pageCount,
-    required this.zoom,
+    required this.zoomListenable,
     required this.onZoomIn,
     required this.onZoomOut,
     required this.onHighlight,
@@ -91,7 +91,7 @@ class BottomBar extends StatelessWidget {
 
   final int currentPage;
   final int pageCount;
-  final double zoom;
+  final ValueListenable<double> zoomListenable;
   final VoidCallback onZoomIn;
   final VoidCallback onZoomOut;
   final VoidCallback onHighlight;
@@ -133,33 +133,38 @@ class BottomBar extends StatelessWidget {
                   borderRadius: BorderRadius.circular(M3Shape.full),
                 ),
                 padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    IconButton(
-                      onPressed: zoom > 1.01 ? onZoomOut : null,
-                      icon: const Icon(Icons.remove_rounded, size: 18),
-                      visualDensity: VisualDensity.compact,
-                      constraints: const BoxConstraints.tightFor(
-                          width: 34, height: 34),
-                    ),
-                    Expanded(
-                      child: Text(
-                        '${(zoom * 100).round()}%',
-                        textAlign: TextAlign.center,
-                        overflow: TextOverflow.clip,
-                        style: theme.textTheme.labelMedium
-                            ?.copyWith(color: scheme.onSurface),
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: zoom < 4.99 ? onZoomIn : null,
-                      icon: const Icon(Icons.add_rounded, size: 18),
-                      visualDensity: VisualDensity.compact,
-                      constraints: const BoxConstraints.tightFor(
-                          width: 34, height: 34),
-                    ),
-                  ],
+                child: ValueListenableBuilder<double>(
+                  valueListenable: zoomListenable,
+                  builder: (context, zoom, _) {
+                    return Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        IconButton(
+                          onPressed: zoom > 1.01 ? onZoomOut : null,
+                          icon: const Icon(Icons.remove_rounded, size: 18),
+                          visualDensity: VisualDensity.compact,
+                          constraints: const BoxConstraints.tightFor(
+                              width: 34, height: 34),
+                        ),
+                        Expanded(
+                          child: Text(
+                            '${(zoom * 100).round()}%',
+                            textAlign: TextAlign.center,
+                            overflow: TextOverflow.clip,
+                            style: theme.textTheme.labelMedium
+                                ?.copyWith(color: scheme.onSurface),
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: zoom < 4.99 ? onZoomIn : null,
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          visualDensity: VisualDensity.compact,
+                          constraints: const BoxConstraints.tightFor(
+                              width: 34, height: 34),
+                        ),
+                      ],
+                    );
+                  },
                 ),
               ),
               _Tool(

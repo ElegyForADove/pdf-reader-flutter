@@ -104,10 +104,8 @@ class Importer {
             Uint8List(0);
       }
       if (bytes.isEmpty) return 0;
-      final pdf = PdfDocument(inputBytes: bytes);
-      final count = pdf.pages.count;
-      pdf.dispose();
-      return count;
+      // 放后台 isolate 解析，避免大页数 PDF 阻塞主线程导致书架卡顿
+      return await compute(_parsePdfPageCount, bytes);
     } catch (e) {
       debugPrint('解析页数失败: $e');
       return 0;
@@ -123,5 +121,15 @@ class Importer {
       h = (h * 0x01000193) & 0xFFFFFFFF;
     }
     return h.toRadixString(16).padLeft(8, '0');
+  }
+}
+
+/// 在后台 isolate 中执行的纯 Dart 页数解析（不依赖平台通道）
+int _parsePdfPageCount(Uint8List bytes) {
+  final pdf = PdfDocument(inputBytes: bytes);
+  try {
+    return pdf.pages.count;
+  } finally {
+    pdf.dispose();
   }
 }
