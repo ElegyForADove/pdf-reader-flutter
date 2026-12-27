@@ -18,6 +18,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:syncfusion_flutter_pdf/pdf.dart' as pdf_lib;
 import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart' as sf;
 
 
@@ -100,8 +101,19 @@ class PdfEngine {
     return state.getSelectedTextLines();
   }
 
-  /// 取当前选中的文字
-  String get selectedText => selectedLines.map((l) => l.text).join('\n');
+  /// 取当前选中的文字（引擎选中文字可能为空时回退到 getSelectedTextLines）
+  String get selectedText {
+    final lines = selectedLines;
+    if (lines.isNotEmpty) return lines.map((l) => l.text).join('\n');
+    return '';
+  }
+
+  /// 提取指定页（0-based）的文字；放后台 isolate 避免大页阻塞界面。
+  Future<String> extractPageText(int pageIndex) async {
+    final bytes = _bytes;
+    if (bytes == null) return '';
+    return compute(_extractSinglePageText, (bytes, pageIndex));
+  }
 
   /// 清除选择
   void clearSelection() => _controller.clearSelection();
@@ -134,5 +146,20 @@ class PdfEngine {
 
   void dispose() {
     _controller.dispose();
+  }
+}
+
+/// 在后台 isolate 中打开字节并提取单页文本
+String _extractSinglePageText((Uint8List, int) args) {
+  final (bytes, pageIndex) = args;
+  final doc = pdf_lib.PdfDocument(inputBytes: bytes);
+  try {
+    if (pageIndex < 0 || pageIndex >= doc.pages.count) return '';
+    final extractor = pdf_lib.PdfTextExtractor(doc);
+    return extractor
+        .extractText(startPageIndex: pageIndex, endPageIndex: pageIndex)
+        .trim();
+  } finally {
+    doc.dispose();
   }
 }

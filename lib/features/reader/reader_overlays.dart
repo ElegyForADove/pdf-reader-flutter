@@ -17,12 +17,14 @@ class TopBar extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.onBack,
+    required this.onTranslate,
     required this.onMenu,
   });
 
   final String title;
   final String subtitle;
   final VoidCallback onBack;
+  final VoidCallback onTranslate;
   final VoidCallback onMenu;
 
   @override
@@ -59,6 +61,11 @@ class TopBar extends StatelessWidget {
                     ),
                   ],
                 ),
+              ),
+              IconButton(
+                onPressed: onTranslate,
+                icon: const Icon(Icons.translate_rounded),
+                tooltip: '翻译本页',
               ),
               IconButton(
                 onPressed: onMenu,

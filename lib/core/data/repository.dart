@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'models.dart';
+import '../translate/translate_service.dart';
 
 /// 持久化仓库
 class AppRepository extends ChangeNotifier {
@@ -31,6 +32,43 @@ class AppRepository extends ChangeNotifier {
 
   /// 按文档记忆的阅读模式覆盖（页数多时可单独切单页而不改全局偏好）
   final Map<String, String> _layoutByDoc = {};
+
+  // ---------- 翻译设置 ----------
+  TranslationProvider _translationProvider = TranslationProvider.auto;
+  String _targetLang = 'zh-Hans';
+  String _customBaseUrl = '';
+  String _customModel = 'gpt-4o-mini';
+  String _customApiKey = '';
+
+  TranslationProvider get translationProvider => _translationProvider;
+  String get targetLang => _targetLang;
+  String get customBaseUrl => _customBaseUrl;
+  String get customModel => _customModel;
+  String get customApiKey => _customApiKey;
+
+  TranslationConfig get translationConfig => TranslationConfig(
+        provider: _translationProvider,
+        targetLang: _targetLang,
+        customBaseUrl: _customBaseUrl,
+        customModel: _customModel,
+        customApiKey: _customApiKey,
+      );
+
+  Future<void> setTranslationConfig({
+    TranslationProvider? provider,
+    String? targetLang,
+    String? customBaseUrl,
+    String? customModel,
+    String? customApiKey,
+  }) async {
+    if (provider != null) _translationProvider = provider;
+    if (targetLang != null) _targetLang = targetLang;
+    if (customBaseUrl != null) _customBaseUrl = customBaseUrl;
+    if (customModel != null) _customModel = customModel;
+    if (customApiKey != null) _customApiKey = customApiKey;
+    await _writeJson('settings.json', _settingsJson());
+    notifyListeners();
+  }
 
   AppThemeMode get themeMode => _themeMode;
   ReaderLayout get layout => _layout;
@@ -229,6 +267,11 @@ class AppRepository extends ChangeNotifier {
         'pageSpacing': _pageSpacing,
         'showPageNumber': _showPageNumber,
         'layoutByDoc': _layoutByDoc,
+        'translationProvider': _translationProvider.name,
+        'targetLang': _targetLang,
+        'customBaseUrl': _customBaseUrl,
+        'customModel': _customModel,
+        'customApiKey': _customApiKey,
       };
 
   void _loadSettings() {
@@ -254,6 +297,16 @@ class AppRepository extends ChangeNotifier {
           ..clear()
           ..addAll(m.map((k, v) => MapEntry(k, v.toString())));
       }
+      final tp = j['translationProvider'] as String?;
+      if (tp != null) {
+        for (final v in TranslationProvider.values) {
+          if (v.name == tp) _translationProvider = v;
+        }
+      }
+      _targetLang = j['targetLang'] as String? ?? 'zh-Hans';
+      _customBaseUrl = j['customBaseUrl'] as String? ?? '';
+      _customModel = j['customModel'] as String? ?? 'gpt-4o-mini';
+      _customApiKey = j['customApiKey'] as String? ?? '';
     } catch (_) {
       // 设置损坏时用默认值，不阻断启动
     }

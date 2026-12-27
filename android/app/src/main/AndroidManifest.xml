@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 在线翻译需要网络访问权限 -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:label="PDF 阅读器"
         android:name="${applicationName}"

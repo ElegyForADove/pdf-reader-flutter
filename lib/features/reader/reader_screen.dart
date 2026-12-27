@@ -17,6 +17,7 @@ import '../../core/data/models.dart';
 import '../../core/data/repository.dart';
 import '../../core/theme/m3_colors.dart';
 import '../../core/theme/m3_tokens.dart';
+import '../translate/translation_sheet.dart';
 import 'pdf_engine.dart';
 import 'reader_layout_policy.dart';
 import 'reader_overlays.dart';
@@ -411,6 +412,70 @@ class _ReaderScreenState extends State<ReaderScreen>
     );
   }
 
+  // ---------- 翻译 ----------
+
+  /// 翻译当前选中的文字（优先用回调缓存的选中内容）
+  void _translateSelection() {
+    final cached = (_selectedText ?? '').trim();
+    final text = cached.isNotEmpty ? cached : _engine.selectedText.trim();
+    if (text.isEmpty) {
+      _toast('请先长按选中要翻译的文字');
+      return;
+    }
+    _showToolbars();
+    showTranslationSheet(
+      context,
+      repo: widget.repo,
+      sourceText: text,
+      sourceLabel: '第 ${_currentPage + 1} 页选中文字',
+    );
+  }
+
+  /// 提取当前页文本并翻译
+  Future<void> _translateCurrentPage() async {
+    if (!_engine.isLoaded) {
+      _toast('文档还在加载，请稍候');
+      return;
+    }
+    _showToolbars();
+    BuildContext? dialogCtx;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        dialogCtx = ctx;
+        return const Center(child: CircularProgressIndicator());
+      },
+    );
+    String text;
+    try {
+      final page = _engine.controller.pageNumber - 1;
+      text = await _engine.extractPageText(page < 0 ? _currentPage : page);
+    } catch (e) {
+      if (mounted && dialogCtx != null && dialogCtx!.mounted) {
+        Navigator.of(dialogCtx!).pop();
+      }
+      _toast('提取本页文字失败：$e');
+      return;
+    }
+    if (!mounted) return;
+    if (dialogCtx != null && dialogCtx!.mounted) {
+      Navigator.of(dialogCtx!).pop(); // 关闭加载圈
+    }
+
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) {
+      _toast('这一页没有可提取的文字（纯图片页需 OCR 功能）');
+      return;
+    }
+    showTranslationSheet(
+      context,
+      repo: widget.repo,
+      sourceText: trimmed,
+      sourceLabel: '第 ${_currentPage + 1} 页全文',
+    );
+  }
+
   // ---------- 构建 ----------
 
   @override
@@ -515,6 +580,7 @@ class _ReaderScreenState extends State<ReaderScreen>
                         '第 ${_currentPage + 1} / ${_pageCount > 0 ? _pageCount : '-'} 页'
                         '${_layoutMode == ReaderLayout.pager ? ' · 单页' : ''}',
                     onBack: _exitReader,
+                    onTranslate: _translateCurrentPage,
                     onMenu: _showMenu,
                   ),
                 ),
@@ -587,6 +653,48 @@ class _ReaderScreenState extends State<ReaderScreen>
                     },
                     onPrev: () => _stepHit(-1),
                     onNext: () => _stepHit(1),
+                  ),
+                ),
+
+              // ---- 选中文字后的浮动操作条 ----
+              if ((_selectedText ?? '').trim().isNotEmpty)
+                Positioned(
+                  bottom: _toolbarVisible ? 92 : 20,
+                  left: 0,
+                  right: 0,
+                  child: Center(
+                    child: Material(
+                      color: scheme.primaryContainer,
+                      borderRadius: BorderRadius.circular(M3Shape.full),
+                      elevation: 2,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 4),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            TextButton.icon(
+                              onPressed: _translateSelection,
+                              icon: Icon(Icons.translate_rounded,
+                                  size: 18, color: scheme.onPrimaryContainer),
+                              label: Text(
+                                '翻译选中内容',
+                                style: TextStyle(color: scheme.onPrimaryContainer),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: '清除选中',
+                              onPressed: () {
+                                _engine.clearSelection();
+                                setState(() => _selectedText = null);
+                              },
+                              icon: Icon(Icons.close_rounded,
+                                  size: 18, color: scheme.onPrimaryContainer),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
                 ),
 
@@ -730,14 +838,47 @@ class _ReaderScreenState extends State<ReaderScreen>
                 },
               ),
               const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.content_copy_rounded),
-                title: const Text('复制选中的文字'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _copySelection();
-                },
+            ListTile(
+              leading: const Icon(Icons.translate_rounded),
+              title: const Text('翻译选中文字'),
+              subtitle: Text(
+                (_selectedText ?? '').isEmpty
+                    ? '未选中文字（点这里可翻译本页）'
+                    : (_selectedText!.length > 24
+                        ? '${_selectedText!.substring(0, 24)}…'
+                        : _selectedText!),
               ),
+              onTap: () {
+                Navigator.pop(ctx);
+                if ((_selectedText ?? '').trim().isEmpty) {
+                  _translateCurrentPage();
+                } else {
+                  _translateSelection();
+                }
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.settings_rounded),
+              title: const Text('翻译源设置'),
+              subtitle: Text(widget.repo.translationProvider.label),
+              onTap: () {
+                Navigator.pop(ctx);
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        TranslateSettingsScreen(repo: widget.repo),
+                  ),
+                );
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.content_copy_rounded),
+              title: const Text('复制选中的文字'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _copySelection();
+              },
+            ),
               ListTile(
                 leading: const Icon(Icons.sticky_note_2_outlined),
                 title: const Text('添加便签'),
