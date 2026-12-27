@@ -2,6 +2,7 @@
 //
 // M3 Expressive：零投影，层次靠 surface 容器色阶。
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/data/models.dart';
